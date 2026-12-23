@@ -35,12 +35,35 @@ export function parseBenchmarks(text: string): Record<string, string> {
   return x.benchmarks as Record<string, string>;
 }
 
+/** Prüft Aufbau und Prüfziffer, damit ein Tippfehler auffällt. */
+export function validIsin(x: string): boolean {
+  if (!/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(x)) return false;
+  const d = [...x].map(c => parseInt(c, 36)).join('');
+  return [...d].reverse().reduce((a, c, i) => { const n = Number(c) * (i % 2 ? 2 : 1); return a + (n > 9 ? n - 9 : n); }, 0) % 10 === 0;
+}
+
+/** Hängt einen Wert aus der Suche an die Watchlist an, zunächst nur zum Beobachten. */
+export function addValue(text: string, v: Value): string {
+  const all = parseUniverse(text);
+  if (all.some(x => x.data_symbol === v.data_symbol)) return text;
+  if (all.some(x => x.name === v.name)) throw new Error(`${v.name} gibt es in der Watchlist schon mit einem anderen Kürzel`);
+  const q = (x: string | null) => JSON.stringify(x);
+  const out = `${text.trimEnd()}\n  - { name: ${q(v.name)}, isin: null, type: ${v.type}, sector: ${q(v.sector)}, cluster: ${q(v.cluster)}, data_symbol: ${q(v.data_symbol)}, currency: ${q(v.currency)}, leverage: 1, tradingview_symbol: ${q(v.tradingview_symbol)}, tr_confirmed: false${v.us ? ', us: true' : ''} }\n`;
+  if (parseUniverse(out).length !== all.length + 1) throw new Error('Der Wert konnte nicht eingetragen werden');
+  return out;
+}
+
 /** Setzt in universe.yaml genau einen Wert auf freigegeben. Kommentare und Reihenfolge bleiben erhalten. */
-export function confirmValue(text: string, name: string): string {
+export function confirmValue(text: string, name: string, isin?: string): string {
   const v = parseUniverse(text).find(x => x.name === name);
   if (!v) throw new Error(`${name} steht nicht in der Watchlist`);
   const lines = text.split('\n'), hit = lines.flatMap((l, i) => (l.includes(`name: ${JSON.stringify(name)},`) ? [i] : []));
   if (hit.length !== 1) throw new Error(`${name} ist in universe.yaml nicht eindeutig zu finden`);
+  if (!v.isin) {
+    if (!isin || !validIsin(isin)) throw new Error('Bitte die ISIN aus Trade Republic eingeben, zum Beispiel DE0007030009.');
+    if (parseUniverse(text).some(x => x.isin === isin)) throw new Error('Diese ISIN gehört schon zu einem anderen Wert der Watchlist.');
+    lines[hit[0]] = lines[hit[0]].replace('isin: null', `isin: ${isin}`);
+  }
   lines[hit[0]] = lines[hit[0]].replace('tr_confirmed: false', 'tr_confirmed: true');
   const out = lines.join('\n');
   if (!parseUniverse(out).find(x => x.name === name)!.tr_confirmed) throw new Error('Freigabe konnte nicht eingetragen werden');

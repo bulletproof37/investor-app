@@ -5,7 +5,8 @@ import { evaluate } from '../src/engine/evaluate';
 import { formatLedger, parseLedger, readLedger, type Entry } from '../src/engine/ledger';
 import { assets, clusters, crash, depotValue, openRisk } from '../src/engine/risk';
 import type { Quote } from '../src/market';
-import { native, realWorld, toEuro, type Data } from '../src/world';
+import { toEuro } from '../src/engine/indicators';
+import { native, realWorld, type Data } from '../src/world';
 import { bars, rules } from './helpers';
 
 const L: Entry[] = [

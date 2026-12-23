@@ -1,4 +1,5 @@
-import type { Bar } from './engine/types';
+import { scanBars, type Scan } from './engine/scan';
+import type { Bar, Value } from './engine/types';
 import type { Repo } from './github';
 
 export interface Quote { bars: Bar[]; live: { price: number; time: string } | null; ath: number; athDate: string; currency: string | null; earnings: string | null; splits: [string, number][]; fetchedAt: string | null; problem: string | null; error: string | null }
@@ -24,6 +25,16 @@ export function parseStatus(text: string): FetchStatus {
   const x: unknown = JSON.parse(text);
   if (!obj(x) || x.schema !== 1 || typeof x.finishedAt !== 'string') throw new Error('status.json hat ein unbekanntes Format');
   return { finishedAt: x.finishedAt, request: str(x.request), total: Number(x.total), failed: obj(x.failed) ? x.failed as Record<string, string> : {} };
+}
+
+/** Werte, die gerade erst aus der Suche kamen, haben bis zum nächsten Abruf die Kerzen der Suche. */
+export function withScan(quotes: Record<string, Quote>, values: Value[], scan: Scan | null): Record<string, Quote> {
+  const add = values.flatMap(v => {
+    const s = v.data_symbol, bars = s && scan && !quotes[s]?.bars.length ? scanBars(scan, s) : [];
+    const q: Quote = { bars, live: null, ath: NaN, athDate: '', currency: v.currency, earnings: null, splits: [], fetchedAt: scan?.finishedAt ?? null, problem: null, error: null };
+    return bars.length ? [[s!, q] as [string, Quote]] : [];
+  });
+  return add.length ? { ...quotes, ...Object.fromEntries(add) } : quotes;
 }
 
 /** Löst einen Abruf aus und wartet, bis genau diese Anfrage erledigt ist. */

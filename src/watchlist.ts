@@ -1,13 +1,14 @@
 import { drawChart, lineButtons, type LineKey } from './chart';
-import { confirmValue, parseBenchmarks, parseFx, parseUniverse } from './engine/config';
+import { addValue, confirmValue, parseBenchmarks, parseFx, parseUniverse } from './engine/config';
 import { pct } from './engine/evaluate';
-import { trendGate } from './engine/gate';
+import { judgeChart } from './engine/judge';
+import { parseScan, type Scan } from './engine/scan';
 import { formatLedger, parseLedger, readLedger, type Entry } from './engine/ledger';
 import { distanceToHigh, relativeStrength } from './engine/indicators';
 import { weekdaysBetween } from './engine/time';
 import type { Rules, Value } from './engine/types';
 import { GitHubError, Repo, validRepo } from './github';
-import { parsePrices, parseStatus, refresh, type Quote } from './market';
+import { parsePrices, parseStatus, refresh, withScan, type Quote } from './market';
 import type { Data } from './world';
 
 const KEY = 'setup-depot.token', REPO = 'setup-depot.repo', WAIT = 120_000;
@@ -22,19 +23,32 @@ const session = store('sessionStorage'), local = store('localStorage');
 const owner = /^([a-z0-9-]+)\.github\.io$/i.exec(location.hostname)?.[1];
 const W = {
   token: session.get(KEY) ?? local.get(KEY) ?? '', repo: local.get(REPO) ?? (owner ? `${owner}/investor-data` : ''),
-  data: null as Data | null,
+  data: null as Data | null, scan: null as Scan | null, scanning: false,
   loading: false, refreshing: false, lastRefresh: 0, error: '', info: '', filter: 'Alle', open: '',
 };
-const SECTOR: Record<string, string> = { ki_semiconductors: 'Halbleiter', robotics_automation: 'Robotik', datacenter_energy: 'Rechenzentren', defence: 'Defence', big_tech: 'Big Tech', cybersecurity: 'Cybersecurity', pharma_healthcare: 'Pharma', other: 'Sonstige' };
+const SECTOR: Record<string, string> = { ki_semiconductors: 'Halbleiter', robotics_automation: 'Robotik', datacenter_energy: 'Rechenzentren', defence: 'Defence', big_tech: 'Big Tech', technology: 'Technologie', communication: 'Kommunikation', financials: 'Finanzen', consumer: 'Konsum', industrials: 'Industrie', energy: 'Energie', utilities: 'Versorger', real_estate: 'Immobilien', materials: 'Rohstoffe', cybersecurity: 'Cybersecurity', pharma_healthcare: 'Pharma', other: 'Sonstige' };
 const money = (x: number, c: string) => x.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + c;
 const signed = (x: number) => (Number.isFinite(x) ? (x < 0 ? '−' : '+') + pct(Math.abs(x)) : 'keine Angabe');
 const when = (iso: string) => new Date(iso).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const day = (d: string) => d.split('-').reverse().join('.');
 
+/** Die Suche ist Zugabe: Fehlt sie oder ist sie beschädigt, läuft der Rest trotzdem. */
+async function loadScan(r: Repo) { try { W.scan = parseScan(await r.text('scan.json', 'scan')); } catch { /* alter Stand bleibt */ } }
+/** Wartet im Hintergrund, bis auch die Suche zu dieser Anfrage fertig ist. */
+async function followScan(id: string) {
+  const r = new Repo(W.repo, W.token);
+  W.scanning = true;
+  for (let i = 0; i < 30 && W.token; i++) {
+    await new Promise(f => setTimeout(f, 8000));
+    try { if ((JSON.parse(await r.text('scan-status.json', 'scan')) as { request?: string }).request === id) { await loadScan(r); break; } } catch { /* Zweig wird gerade ersetzt */ }
+  }
+  W.scanning = false; again();
+}
 async function loadAll() {
   const r = new Repo(W.repo, W.token);
-  const [uni, prices, status, led] = await Promise.all([r.text('config/universe.yaml'), r.text('prices.json', 'prices'), r.text('status.json', 'prices'), r.file('ledger.json')]);
-  W.data = { values: parseUniverse(uni), bench: parseBenchmarks(uni), fx: parseFx(uni), ledger: led ? parseLedger(led.text) : [], quotes: parsePrices(prices), status: parseStatus(status) };
+  const [uni, prices, status, led] = await Promise.all([r.text('config/universe.yaml'), r.text('prices.json', 'prices'), r.text('status.json', 'prices'), r.file('ledger.json'), loadScan(r)]);
+  const values = parseUniverse(uni);
+  W.data = { values, bench: parseBenchmarks(uni), fx: parseFx(uni), ledger: led ? parseLedger(led.text) : [], quotes: withScan(parsePrices(prices), values, W.scan), status: parseStatus(status) };
 }
 /** Hängt Buchungen an den neuesten Stand auf GitHub an. Rechnet vorher durch, ob das Ledger damit noch stimmt. */
 export async function append(add: Entry[], r: Rules) {
@@ -51,14 +65,21 @@ export async function append(add: Entry[], r: Rules) {
     return;
   }
 }
-export async function approve(name: string) {
+export async function observe(v: Value) {
   const repo = new Repo(W.repo, W.token), f = await repo.file('config/universe.yaml');
   if (!f) throw new Error('universe.yaml fehlt');
-  const text = confirmValue(f.text, name);
+  const text = addValue(f.text, v);
+  if (text !== f.text) await repo.write('config/universe.yaml', text, f.sha, `${v.name} zur Watchlist`);
+  if (W.data) { const values = parseUniverse(text); W.data = { ...W.data, values, quotes: withScan(W.data.quotes, values, W.scan) }; }
+}
+export async function approve(name: string, isin?: string) {
+  const repo = new Repo(W.repo, W.token), f = await repo.file('config/universe.yaml');
+  if (!f) throw new Error('universe.yaml fehlt');
+  const text = confirmValue(f.text, name, isin);
   if (text !== f.text) await repo.write('config/universe.yaml', text, f.sha, `${name} zum Handel freigegeben`);
   if (W.data) W.data = { ...W.data, values: parseUniverse(text) };
 }
-export const live = () => ({ data: W.data, connected: !!W.token, loading: W.loading, error: W.error });
+export const live = () => ({ data: W.data, connected: !!W.token, loading: W.loading, error: W.error, scan: W.scan, scanning: W.scanning });
 export const refreshBar = () => { const s = W.data!.status, n = Object.keys(s.failed).length, cool = Date.now() - W.lastRefresh < WAIT; return `<div class="acts" style="align-items:center"><button class="pri" data-a="w-refresh"${W.refreshing || cool ? ' disabled' : ''}>${W.refreshing ? 'Kurse werden geholt …' : 'Kurse jetzt aktualisieren'}</button><span class="mut">${W.refreshing ? 'Das dauert meist ein bis zwei Minuten. Du kannst weiterarbeiten.' : `Zuletzt abgerufen: ${when(s.finishedAt)} Uhr${n ? `, ${n} von ${s.total} fehlgeschlagen` : ''}`}</span></div>${note()}`; };
 export const load = () => { if (W.token && !W.data && !W.loading && !W.error) document.dispatchEvent(new CustomEvent('w-load')); };
 
@@ -80,11 +101,9 @@ function judge(v: Value, q: Quote | undefined, r: Rules, bench: Quote | undefine
   const b = q?.bars ?? [], last = b[b.length - 1];
   if (!q || !last) return null;
   const today = new Date().toLocaleDateString('sv-SE'), stale = weekdaysBetween(last.date, today) > r.data.max_stale_weekdays;
-  const setups = v.type === 'etf' ? (['sector_etf'] as const) : (['breakout', 'pullback'] as const);
-  const gates = setups.map(s => trendGate(b, s, r)), hit = gates.find(g => g.ok), banned = v.type === 'stock' && v.sector === 'pharma_healthcare';
+  const c = judgeChart(b, v.type, v.sector, r);
   const trouble = q.error ? `Abruf fehlgeschlagen: ${q.error}. Letzter gültiger Stand vom ${day(last.date)}.` : q.problem ?? (stale ? `Kurse sind veraltet, Stand ${day(last.date)}.` : '');
-  const state = trouble ? 'Prüfen' : banned || !gates[0].trend ? 'Gesperrt' : hit ? 'Signal' : 'Ruhig';
-  const reason = trouble || (banned ? 'Pharma ist nur als ETF erlaubt.' : hit ? hit.reasons.join(' ') : gates[0].trend ? 'Aufwärtstrend, aber noch kein Kaufsignal.' : gates[0].reasons.join(' '));
+  const state = trouble ? 'Prüfen' : c.state, reason = trouble || c.reason;
   return { last, state, reason, change: b.length > 1 ? last.close / b[b.length - 2].close - 1 : NaN, rs: bench?.bars.length && !bench.problem ? relativeStrength(b, bench.bars, 126) : NaN, high: distanceToHigh(b) };
 }
 
@@ -138,15 +157,16 @@ export function watchlistClick(b: HTMLElement, render: () => void) {
       }, 'loading', render);
       return;
     }
-    case 'w-logout': session.del(KEY); local.del(KEY); W.token = ''; W.data = null; W.error = W.info = W.open = ''; break;
+    case 'w-logout': session.del(KEY); local.del(KEY); W.token = ''; W.data = null; W.scan = null; W.error = W.info = W.open = ''; break;
     case 'w-filter': W.filter = b.dataset.f!; W.open = ''; break;
     case 'w-open': W.open = W.open === b.dataset.n ? '' : b.dataset.n!; break;
     case 'w-refresh':
       if (Date.now() - W.lastRefresh < WAIT) return;
       W.lastRefresh = Date.now(); setTimeout(render, WAIT + 100);
       void run(async () => {
-        const s = await refresh(new Repo(W.repo, W.token), crypto.randomUUID(), ms => new Promise(f => setTimeout(f, ms)));
+        const id = crypto.randomUUID(), s = await refresh(new Repo(W.repo, W.token), id, ms => new Promise(f => setTimeout(f, ms)));
         await loadAll();
+        void followScan(id);
         const n = Object.keys(s.failed).length;
         W.info = n ? `Aktualisiert. ${n} Werte konnten nicht geladen werden und zeigen den letzten gültigen Stand.` : 'Alle Kurse sind aktualisiert.';
       }, 'refreshing', render);

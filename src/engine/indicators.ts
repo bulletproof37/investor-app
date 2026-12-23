@@ -60,3 +60,14 @@ export function correlation(a: Bar[], b: Bar[], days: number): number {
   ra.forEach((v, i) => { ab += (v - ma) * (rb[i] - mb); aa += (v - ma) ** 2; bb += (rb[i] - mb) ** 2; });
   return aa && bb ? ab / Math.sqrt(aa * bb) : NaN;
 }
+
+/** Kerzen in Euro, mit dem Wechselkurs (Fremdwährung je Euro) des jeweiligen Tages. */
+export function toEuro(b: Bar[], fx: Bar[]): Bar[] {
+  let k = 0;
+  return b.flatMap(x => {
+    while (k + 1 < fx.length && fx[k + 1].date <= x.date) k++;
+    if (!fx.length || fx[k].date > x.date) return [];
+    const f = fx[k].close;
+    return [{ ...x, open: x.open / f, high: x.high / f, low: x.low / f, close: x.close / f, adjClose: x.adjClose / f }];
+  });
+}

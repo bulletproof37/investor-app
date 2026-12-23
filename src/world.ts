@@ -1,6 +1,6 @@
 import * as demo from './demo';
-import { trendGate } from './engine/gate';
-import { distanceToHigh, relativeStrength, swingLows } from './engine/indicators';
+import { judgeChart } from './engine/judge';
+import { distanceToHigh, relativeStrength, swingLows, toEuro } from './engine/indicators';
 import { readLedger, type Book, type Entry } from './engine/ledger';
 import type { Prices } from './engine/risk';
 import type { Bar, Position, Rules, Setup, Value } from './engine/types';
@@ -31,16 +31,6 @@ export function demoWorld(ledger: Entry[], r: Rules): World {
   };
 }
 
-export function toEuro(b: Bar[], fx: Bar[]): Bar[] {
-  let k = 0;
-  return b.flatMap(x => {
-    while (k + 1 < fx.length && fx[k + 1].date <= x.date) k++;
-    if (!fx.length || fx[k].date > x.date) return [];
-    const f = fx[k].close;
-    return [{ ...x, open: x.open / f, high: x.high / f, low: x.low / f, close: x.close / f, adjClose: x.adjClose / f }];
-  });
-}
-
 /** Letztes bestätigtes Zwischentief unter dem Kurs. */
 export function lastLow(b: Bar[], r: Rules): number {
   const last = b[b.length - 1]?.close, lows = swingLows(b, r.trend.swing_days).map(i => b[i].low).filter(x => x < last);
@@ -57,7 +47,7 @@ export function realWorld(d: Data, r: Rules, today: string): World {
   const prices = Object.fromEntries(d.values.map(v => [v.name, now(quote(v.name)) / rate(v.name)]).filter(x => Number(x[1]) > 0)) as Prices;
   const candidates = d.values.map((v): Candidate => {
     const b = history[v.name], q = quote(v.name), f = rate(v.name);
-    const setup: Setup = v.type === 'etf' ? 'sector_etf' : b.length && trendGate(b, 'breakout', r).ok ? 'breakout' : 'pullback';
+    const { setup } = judgeChart(b, v.type, v.sector, r);
     const trouble = !q ? 'Noch keine Kursdaten.' : q.error ? 'Der letzte Abruf ist fehlgeschlagen.' : q.problem ?? (Number.isFinite(f) ? null : 'Der Wechselkurs fehlt.');
     return { name: v.name, setup, entry: round(prices[v.name] ?? NaN), stop: round(lastLow(b, r) / f), earnings: q?.earnings ?? null, trouble };
   });

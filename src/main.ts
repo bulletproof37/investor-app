@@ -10,7 +10,8 @@ import { parseRules } from './engine/config';
 import { evaluate, pct } from './engine/evaluate';
 import { trendGate } from './engine/gate';
 import { readLedger, type Entry } from './engine/ledger';
-import { append, approve, closeSettings, live, load, refreshBar, watchlist, watchlistClick, watchlistPaint, watchlistStart } from './watchlist';
+import { findHit, search, searchClose, searchOpen, searchPaint, searchPick } from './search';
+import { append, approve, closeSettings, live, load, observe, refreshBar, watchlist, watchlistClick, watchlistPaint, watchlistStart } from './watchlist';
 import { stopTouched, takeProfitReasons } from './engine/positions';
 import { assets, clusters, crash, depotValue, giveBack, openRisk } from './engine/risk';
 import { weekdaysBetween } from './engine/time';
@@ -60,6 +61,13 @@ async function commit(add: Record<string, unknown>[], msg: string, done: () => v
     S.msg = 'Nicht gespeichert. ' + (t.startsWith('Ledger:') ? `Das passt nicht zu den übrigen Buchungen (${t.slice(8)}).` : t);
   }
   S.busy = false; render(); S.msg = '';
+}
+
+/** Schreibt eine Einstellung nach investor-data und zeigt das Ergebnis. */
+function persist(work: () => Promise<void>, ok: string) {
+  if (S.busy) return;
+  S.busy = true; $('msg').textContent = 'Wird gespeichert …';
+  work().then(() => { S.msg = ok; }, e => { S.msg = 'Nicht gespeichert. ' + (e instanceof Error ? e.message : String(e)); }).finally(() => { S.busy = false; render(); S.msg = ''; });
 }
 
 type Task = { name: string; text: string; go: string };
@@ -119,6 +127,7 @@ function simulate() {
     : `<b>Noch ist alles ruhig</b><span class="m">${b.positions.length ? `Würden alle Trades genau am Stopp verkauft, verlöre das Depot ${pct(giveBack(b.positions, w.prices) / D)}. ` : ''}${b.holdings.length ? 'Langfristige Werte haben keinen Stopp und fallen voll mit.' : ''}</span>`;
 }
 
+const fresh = () => { const have = new Set(w.values.map(v => v.data_symbol)); return w.real ? new Set(live().scan?.lists.flatMap(l => l.hits).filter(h => h.state === 'Signal' && !have.has(h.value.data_symbol)).map(h => h.value.data_symbol)).size : 0; };
 function today(t: ReturnType<typeof tasks>) {
   const row = (x: Task) => `<div class="row"><div><b>${esc(x.name)}</b><br>${esc(x.text)}</div>${x.go === 'pruefen' ? `<button data-a="open" data-n="${esc(x.name)}" aria-label="${esc(x.name)} prüfen">Prüfen</button>` : x.go ? '<a class="btn" style="text-decoration:none" href="#buchungen">Zu den Buchungen</a>' : ''}</div>`;
   const MOST = 12, strong = w.candidates.map(c => ({ c, rs: w.rs(c.name), d: w.high(c.name) * 100 })).filter(x => Number.isFinite(x.rs) && Number.isFinite(x.d)).sort((a, b) => b.rs - a.rs).slice(0, MOST);
@@ -131,6 +140,7 @@ function today(t: ReturnType<typeof tasks>) {
   for (let k = points.length - 1, top = 95; k >= 0; k--, top -= 7) points[k].y = Math.min(points[k].y, top);
   return `${w.real ? refreshBar() : ''}${t.must.length ? '<h3 style="margin-top:0">Muss</h3>' + t.must.map(row).join('') : ''}
 ${t.can.length ? `<h3${t.must.length ? '' : ' style="margin-top:0"'}>Kann</h3>` + t.can.map(row).join('') : ''}
+${(n => (n ? `<p class="mut">Außerdem in der <a href="#suche" style="color:inherit">Suche</a>: ${n} ${n === 1 ? 'Wert' : 'Werte'} mit Chartsignal, die noch nicht auf deiner Watchlist stehen.</p>` : ''))(fresh())}
 <h3>Wo gerade Stärke ist</h3><p class="mut">Weiter oben: stärker als der Index über 6 Monate. Weiter rechts: näher am 52-Wochen-Hoch. ${w.values.length > MOST ? `Gezeigt werden die ${MOST} stärksten Werte der Watchlist. ` : ''}Rot umrandet: Trend nicht in Ordnung. Das zeigt nur Kursdaten und ist keine Empfehlung. Antippen öffnet die Prüfung.</p>
 <div class="map"><div class="z"></div><span class="ax" style="right:12px;top:8px">Stark und nah am Hoch</span><span class="ax" style="left:12px;bottom:8px">Schwach und weit weg</span><span class="ax" style="left:12px;top:calc(60% + 3px)">Wie der Index</span>${points.map(p => `<button data-a="open" data-n="${esc(p.c.name)}" class="pt ${p.x > 50 ? 'l' : ''} ${p.locked ? 'x' : ''}" style="${p.x > 50 ? 'right:' + (100 - p.x) : 'left:' + p.x}%;max-width:${p.x > 50 ? p.x : 100 - p.x}%;top:${p.y}%" title="${esc(p.c.name)}"><span>${esc(p.c.name.replace(/ UCITS ETF$/, ''))}${p.locked ? ', gesperrt' : ''}</span></button>`).join('')}</div>${w.real ? '' : `<p class="mut">Datenstand ${w.today.split('-').reverse().join('.')}</p>`}`;
 }
@@ -142,7 +152,7 @@ function examine() {
   const list = (block: boolean) => r.checks.filter(k => k.blocking === block).map(k => `<div class="chk"><b class="${k.status}">${k.status}</b><div><p><b>${esc(k.title)}:</b> ${esc(k.result)}</p><p class="why">${esc(k.why)}</p></div></div>`).join('');
   return `<h2>${esc(c.name)}: ${r.blocked ? 'gesperrt' : 'keine Sperre, du entscheidest'}</h2>
 <div class="form"><label>Kandidat<select id="cand">${w.candidates.map(x => `<option${x.name === c.name ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label><label>Einstieg in €<input id="entry" inputmode="decimal" autocomplete="off" value="${esc(f.entry)}"></label><label>Stopp in €<input id="stop" inputmode="decimal" autocomplete="off" value="${esc(f.stop)}"></label><label>Risiko<select id="risk">${[0.005, 0.0075, 0.01, 0.0125, 0.015].map(x => `<option value="${x}"${x === f.risk ? ' selected' : ''}>${de(x * 100)} %</option>`).join('')}</select></label></div>
-${w.real ? `<p class="mut">Vorschlag: Einstieg zum letzten bekannten Kurs, Stopp am letzten Zwischentief. Trage vor der Entscheidung den aktuellen Kurs aus Trade Republic ein.${v.currency !== 'EUR' ? ` Der Chart läuft in ${esc(v.currency ?? '')}. Ändert sich der Wechselkurs, verschiebt sich dein Euro-Stopp gegenüber dem Chart.` : ''}</p>${v.tr_confirmed ? '' : `<div class="box" style="margin-bottom:20px"><b>Noch nicht zum Handel freigegeben</b><p>${v.isin ? `Suche in Trade Republic nach der ISIN ${esc(v.isin)}. Ist der Wert dort kaufbar, gib ihn hier frei.` : 'Die ISIN ist noch nicht belegt, deshalb ist keine Freigabe möglich.'}</p>${v.isin ? `<div class="acts"><button data-a="approve"${S.busy ? ' disabled' : ''}>Ist kaufbar, freigeben</button></div>` : ''}</div>`}` : ''}
+${w.real ? `<p class="mut">Vorschlag: Einstieg zum letzten bekannten Kurs, Stopp am letzten Zwischentief. Trage vor der Entscheidung den aktuellen Kurs aus Trade Republic ein.${v.currency !== 'EUR' ? ` Der Chart läuft in ${esc(v.currency ?? '')}. Ändert sich der Wechselkurs, verschiebt sich dein Euro-Stopp gegenüber dem Chart.` : ''}</p>${v.tr_confirmed ? '' : `<div class="box" style="margin-bottom:20px"><b>Noch nicht zum Handel freigegeben</b><p>${v.isin ? `Suche in Trade Republic nach der ISIN ${esc(v.isin)}. Ist der Wert dort kaufbar, gib ihn hier frei.` : `Suche ${esc(v.name)} in Trade Republic. Ist der Wert dort kaufbar, trage die ISIN von dort ein.`}</p>${v.isin ? '' : '<label style="max-width:320px">ISIN<input id="isin" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12"></label>'}<div class="acts"><button data-a="approve"${S.busy ? ' disabled' : ''}>Ist kaufbar, freigeben</button></div></div>`}` : ''}
 <div class="split"><section>${w.history[c.name].length ? '' : '<p>Noch keine Kursdaten.</p>'}<div id="chart" style="height:460px" role="img" aria-label="Kerzenchart mit Einstieg, Stopp und Hilfslinien"></div>${w.real ? '' : '<p class="mut">Simulierter Verlauf</p>'}
 <div class="lns" role="group" aria-label="Linien im Chart">${lineButtons(S.lines)}</div>
 <details><summary>Was bedeuten die Linien?</summary>${LINES.map(l => `<p class="mut"><b>${l[1]}:</b> ${l[3]}</p>`).join('')}<p class="mut">Fibonacci und Zonen dienen nur der Orientierung. Bei den Prüfungen zählen sie nicht mit.</p></details>
@@ -158,7 +168,7 @@ Limit-Order: ${z.qty} Stück zu ${eur(entry)}
 Danach Stop-Order: ${z.qty} Stück bei ${eur(stop)}${v.us ? '\nErst nach US-Börsenöffnung' : ''}</pre><div class="acts"><button data-a="copy">Notiz kopieren</button><button data-a="qty">Wieder verbergen</button></div>` : '<p class="mut">Die Stückzahl ist verborgen, weil sich daraus der Depotwert errechnen lässt.</p><button data-a="qty">Stückzahl zeigen</button>'}`}</section></div>`;
 }
 
-const VIEWS = { heute: 'Heute', watchlist: 'Watchlist', pruefen: 'Prüfen', buchungen: 'Buchungen' } as const;
+const VIEWS = { heute: 'Heute', suche: 'Suche', watchlist: 'Watchlist', pruefen: 'Prüfen', buchungen: 'Buchungen' } as const;
 const view = (): keyof typeof VIEWS => { const h = location.hash.slice(1); return Object.keys(VIEWS).includes(h) ? h as keyof typeof VIEWS : 'heute'; };
 const paint = () => { const box = document.getElementById('chart'); if (!box) return; const n = candidate().name, f = w.rate(n); if (w.history[n].length) drawChart(box, w.history[n], num(S.form.entry) * f, num(S.form.stop) * f, S.lines); };
 function render() {
@@ -169,6 +179,7 @@ function render() {
   $('mode').textContent = l.data ? 'Echte Daten' : l.connected ? 'Verbinde …' : v === 'watchlist' ? 'Nicht verbunden' : 'Demomodus mit fiktiven Werten und simulierten Kursen';
   $('hero').innerHTML = '';
   if (v === 'watchlist') { $('app').innerHTML = watchlist(rules); watchlistPaint(S.lines); return; }
+  if (v === 'suche' && !l.connected) { $('app').innerHTML = '<h2>Suche</h2><p>Durchsucht jeden Börsentag S&amp;P 500, EURO STOXX 50 und deine Themenlisten nach Chartsignalen. Dafür musst du verbunden sein.</p><a class="btn" style="text-decoration:none" href="#watchlist">Verbinden</a>'; return; }
   // Nie Demodaten zeigen, wenn echte erwartet werden
   if (l.connected && !l.data) {
     load();
@@ -176,6 +187,7 @@ function render() {
     return;
   }
   try {
+    if (v === 'suche') { $('app').innerHTML = search(l.scan, l.data!.values, refreshBar(), S.busy, l.scanning); searchPaint(l.scan, S.lines); return; }
     const real = w?.real; w = world();
     if (real !== w.real || !S.form.name) choose('');
     if (v === 'heute') { const t = tasks(); hero(t); $('app').innerHTML = today(t); } else if (v === 'pruefen') { $('app').innerHTML = examine(); paint(); } else $('app').innerHTML = bookings(w, rules, S.amounts, S.busy);
@@ -192,19 +204,25 @@ document.addEventListener('click', ev => {
     catch (e) { $('msg').textContent = e instanceof Error ? e.message : String(e); }
     return;
   }
+  if (b.dataset.a === 's-list') { searchPick(b.dataset.id!); render(); return; }
+  if (b.dataset.a === 's-open') { searchOpen(b.dataset.id!); render(); return; }
+  if (b.dataset.a === 's-watch') {
+    const v = findHit(live().scan, b.dataset.id!);
+    if (v) persist(() => observe(v), `${v.name} steht jetzt auf der Watchlist.`);
+    return;
+  }
   const c = w && candidate();
   switch (b.dataset.a) {
     case 'sim': S.sim.cluster = b.dataset.c!; if (!S.sim.drop) S.sim.drop = 15; $<HTMLInputElement>('sim').value = String(-S.sim.drop); simulate(); return;
-    case 'line': { const k = b.dataset.k as LineKey; S.lines[k] = !S.lines[k]; b.setAttribute('aria-pressed', String(S.lines[k])); paint(); watchlistPaint(S.lines); return; }
+    case 'line': { const k = b.dataset.k as LineKey; S.lines[k] = !S.lines[k]; b.setAttribute('aria-pressed', String(S.lines[k])); paint(); watchlistPaint(S.lines); searchPaint(live().scan, S.lines); return; }
     case 'copy': navigator.clipboard.writeText($('note').textContent!).then(() => { $('msg').textContent = 'Notiz kopiert.'; }, () => { $('msg').textContent = 'Kopieren nicht möglich. Bitte den Text markieren.'; }); return;
     case 'open': choose(b.dataset.n!); S.msg = ''; if (view() === 'pruefen') break; location.hash = 'pruefen'; return;
     case 'qty': S.showQty = !S.showQty; break;
     case 'reject': S.rejecting = true; break;
     case 'rejectok': { const why = $<HTMLInputElement>('why').value.trim(); if (!why) { $('msg').textContent = 'Bitte einen Grund angeben.'; return; } void commit([{ type: 'reject', name: c.name, text: why }], 'Ablehnung gespeichert.', () => { S.rejecting = false; }); return; }
     case 'approve': {
-      if (S.busy) return;
-      S.busy = true; $('msg').textContent = 'Wird gespeichert …';
-      approve(c.name).then(() => { S.msg = `${c.name} ist freigegeben.`; }, e => { S.msg = 'Nicht gespeichert. ' + (e instanceof Error ? e.message : String(e)); }).finally(() => { S.busy = false; render(); S.msg = ''; });
+      const isin = (document.getElementById('isin') as HTMLInputElement | null)?.value.trim().toUpperCase();
+      persist(() => approve(c.name, isin), `${c.name} ist freigegeben.`);
       return;
     }
     case 'plan': {
@@ -234,8 +252,8 @@ document.addEventListener('input', ev => {
   el?.focus();
   if (el && at !== null) el.setSelectionRange(at, at);
 });
-addEventListener('hashchange', () => { S.showQty = S.amounts = false; closeSettings(); render(); scrollTo(0, 0); S.msg = ''; });
+addEventListener('hashchange', () => { S.showQty = S.amounts = false; closeSettings(); searchClose(); render(); scrollTo(0, 0); S.msg = ''; });
 /** Neue Kurse einblenden, aber niemandem mitten in der Eingabe das Formular wegnehmen. */
-function update() { if (view() === 'heute' || view() === 'watchlist' || !document.getElementById('app')!.querySelector('input')) render(); }
+function update() { if (view() === 'heute' || view() === 'suche' || view() === 'watchlist' || !document.getElementById('app')!.querySelector('input')) render(); }
 watchlistStart(update);
 render();
