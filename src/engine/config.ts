@@ -11,6 +11,7 @@ const NUMBERS: Record<string, string[]> = {
   take_profit: ['days_without_high', 'rejection_days', 'rejections', 'rejection_near', 'rejection_close', 'ema_flat_days', 'ema_flat'],
   ideas: ['expire_days', 'watch_days', 'near', 'min_sample'],
   journal: ['min_sample'],
+  fundamentals: ['revision_drop', 'debt_max', 'debt_max_heavy', 'margin_min', 'roe_min', 'max_age_days'],
   data: ['max_stale_weekdays', 'earnings_warn_days'],
 };
 

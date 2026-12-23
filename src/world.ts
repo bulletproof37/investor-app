@@ -1,4 +1,5 @@
 import * as demo from './demo';
+import { judgeFund, type Fund, type FundVerdict } from './engine/fundamentals';
 import { judgeChart } from './engine/judge';
 import { distanceToHigh, relativeStrength, swingLows, toEuro } from './engine/indicators';
 import { readLedger, type Book, type Entry } from './engine/ledger';
@@ -6,7 +7,7 @@ import type { Prices } from './engine/risk';
 import type { Bar, Position, Rules, Setup, Value } from './engine/types';
 import type { FetchStatus, Quote } from './market';
 
-export interface Data { values: Value[]; bench: Record<string, string>; fx: Record<string, string>; quotes: Record<string, Quote>; status: FetchStatus; ledger: Entry[] }
+export interface Data { values: Value[]; bench: Record<string, string>; fx: Record<string, string>; quotes: Record<string, Quote>; status: FetchStatus; ledger: Entry[]; funds?: Record<string, Fund> }
 /** entry/stop: Vorschlag in Euro. Der Stopp liegt am letzten Zwischentief, NaN wenn es keines gibt. */
 export interface Candidate { name: string; setup: Setup; entry: number; stop: number; earnings: string | null; trouble: string | null }
 
@@ -21,6 +22,7 @@ export interface World {
   /** Wert und Vergleichsindex in gleicher Währung */ versus: (name: string) => { bars: Bar[]; index: Bar[] };
   splits: (name: string) => [string, number][];
   /** Letzter Kurs: Zeitpunkt (nur Datum heißt Schlusskurs) und Schluss des Handelstags davor in Euro */ last: (name: string) => { at: string; before: number };
+  fund: (name: string) => FundVerdict;
   dataAt: string;
 }
 
@@ -47,7 +49,7 @@ export function demoWorld(ledger: Entry[], r: Rules): World {
   return {
     real: false, today: demo.TODAY, ledger, book: readLedger(ledger, r), values: demo.UNIVERSE, candidates: demo.CANDIDATES.map(c => ({ ...c, trouble: null })),
     history: demo.HISTORY, prices: demo.PRICES, rate: () => 1, euroBars: n => demo.HISTORY[n],
-    rs: n => relativeStrength(demo.HISTORY[n], demo.INDEX, 126), high: n => distanceToHigh(demo.HISTORY[n]), versus: n => ({ bars: demo.HISTORY[n] ?? [], index: demo.INDEX }), splits: () => [], last: n => lastPrice(demo.HISTORY[n], null), dataAt: demo.TODAY,
+    rs: n => relativeStrength(demo.HISTORY[n], demo.INDEX, 126), high: n => distanceToHigh(demo.HISTORY[n]), versus: n => ({ bars: demo.HISTORY[n] ?? [], index: demo.INDEX }), splits: () => [], last: n => lastPrice(demo.HISTORY[n], null), fund: n => judgeFund(demo.UNIVERSE.find(v => v.name === n)?.type ?? 'stock', demo.FUNDS[n], r, demo.TODAY), dataAt: demo.TODAY,
   };
 }
 
@@ -82,6 +84,7 @@ export function realWorld(d: Data, r: Rules, today: string): World {
     euroBars, versus, splits: n => quote(n)?.splits ?? [],
     rs: n => { const x = versus(n); return x.index.length && x.bars.length ? relativeStrength(x.bars, x.index, 126) : NaN; },
     high: n => (history[n].length ? distanceToHigh(history[n]) : NaN),
+    fund: n => judgeFund(by.get(n)?.type ?? 'stock', d.funds?.[by.get(n)?.data_symbol ?? ''], r, today),
     last: n => lastPrice(euroBars(n), quote(n)?.live ?? null),
     dataAt: d.status.finishedAt,
   };

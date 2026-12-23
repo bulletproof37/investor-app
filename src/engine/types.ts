@@ -19,6 +19,7 @@ export interface Rules {
   take_profit: { days_without_high: number; rejection_days: number; rejections: number; rejection_near: number; rejection_close: number; ema_flat_days: number; ema_flat: number };
   ideas: { expire_days: number; watch_days: number; near: number; min_sample: number };
   journal: { min_sample: number };
+  fundamentals: { revision_drop: number; debt_max: number; debt_max_heavy: number; margin_min: number; roe_min: number; max_age_days: number };
   data: { max_stale_weekdays: number; earnings_warn_days: number };
   explain: Record<string, string>;
 }

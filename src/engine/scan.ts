@@ -1,3 +1,4 @@
+import { judgeFund, passes, type Fund, type Grade, type Mode } from './fundamentals';
 import { distanceToHigh, relativeStrength, toEuro } from './indicators';
 import { judgeChart, type State } from './judge';
 import { weekdaysBetween } from './time';
@@ -10,7 +11,7 @@ export interface RawList { id: string; name: string; source?: string; asOf: stri
 export interface Raw { finishedAt: string; request: string | null; lists: RawList[]; clusters: Record<string, string>; fx: Record<string, string>; quotes: Record<string, RawQuote> }
 
 export interface Hit { value: Value; state: State | 'Prüfen'; reason: string; rs: number | null; high: number | null; also: string[] }
-export interface ScanList { id: string; name: string; source: string | null; asOf: string | null; note: string | null; top: number | null; total: number; excluded: number; failed: number; signals: number; hits: Hit[] }
+export interface ScanList { id: string; name: string; source: string | null; asOf: string | null; note: string | null; top: number | null; total: number; excluded: number; failed: number; signals: number; /** Treffer je Schalterstellung */ counts?: Record<Mode, number>; hits: Hit[] }
 export interface Scan { schema: 1; finishedAt: string; request: string | null; lists: ScanList[]; bars: Record<string, RawBar[]> }
 
 const bar = (b: RawBar): Bar => ({ date: b[0], open: b[1], high: b[2], low: b[3], close: b[4], adjClose: b[5], volume: b[6] });
@@ -53,7 +54,18 @@ export function fromFound(f: Found, isin: string | null): Value {
   return { name: f.name, isin, type: f.type, sector, cluster, data_symbol: f.symbol, currency: f.currency, leverage: f.type === 'etf' && LEVERED.test(f.name) ? 2 : 1, tradingview_symbol: tradingview(f.symbol, f.exchange), tr_confirmed: false, ...(f.currency === 'USD' ? { us: true } : {}) };
 }
 
-export function scan(raw: Raw, r: Rules, today: string): Scan {
+const byStrength = (a: Hit, b: Hit) => (b.rs ?? -1e9) - (a.rs ?? -1e9);
+/** Bei Indizes die stärksten passenden Treffer, bei Themen alle Werte mit den passenden zuerst. */
+export function pickHits(l: Pick<ScanList, 'top' | 'hits'>, mode: Mode, grade: (h: Hit) => Grade): Hit[] {
+  const fits = (h: Hit) => h.state !== 'Prüfen' && passes(mode, h.state, grade(h));
+  if (l.top) return l.hits.filter(fits).sort(byStrength).slice(0, l.top);
+  const chart = ['Signal', 'Prüfen', 'Ruhig', 'Gesperrt'], fund = ['Solide', 'Gemischt', 'Offen', 'Schwach'];
+  const rank = (h: Hit) => (mode === 'fund' ? fund.indexOf(grade(h)) : chart.indexOf(h.state));
+  return [...l.hits].sort((a, b) => Number(fits(b)) - Number(fits(a)) || rank(a) - rank(b) || byStrength(a, b));
+}
+
+export function scan(raw: Raw, r: Rules, today: string, funds: Record<string, Fund> = {}): Scan {
+  const grade = (h: Hit) => judgeFund('stock', funds[h.value.data_symbol!], r, today).grade;
   const bars = new Map(Object.entries(raw.quotes).map(([s, q]) => [s, q.bars.map(bar)]));
   const get = (s: string) => bars.get(s) ?? [];
   const themes = raw.lists.filter(l => !l.top), shown = new Set(themes.flatMap(l => l.members.map(m => m.symbol)));
@@ -71,12 +83,11 @@ export function scan(raw: Raw, r: Rules, today: string): Scan {
       return { value, state: j.state, reason: j.reason, rs: Number.isFinite(rs) ? rs : null, high: distanceToHigh(b), also };
     });
     const pool = all.filter(h => h.value.sector !== 'pharma_healthcare'), sig = pool.filter(h => h.state === 'Signal');
-    const order = ['Signal', 'Prüfen', 'Ruhig', 'Gesperrt'], rs = (h: Hit) => h.rs ?? -1e9;
-    const hits = l.top
-      ? sig.filter(h => !shown.has(h.value.data_symbol!)).sort((a, b) => rs(b) - rs(a)).slice(0, l.top)
-      : pool.sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || rs(b) - rs(a));
+    const modes: Mode[] = ['chart', 'fund', 'both'], free = l.top ? pool.filter(h => !shown.has(h.value.data_symbol!)) : pool;
+    const hits = l.top ? [...new Set(modes.flatMap(m => pickHits({ top: l.top!, hits: free }, m, grade)))].sort(byStrength) : pickHits({ top: null, hits: pool }, 'chart', grade);
+    const counts = Object.fromEntries(modes.map(m => [m, pool.filter(h => h.state !== 'Prüfen' && passes(m, h.state, grade(h))).length])) as Record<Mode, number>;
     if (l.top) hits.forEach(h => shown.add(h.value.data_symbol!));
-    return { id: l.id, name: l.name, source: l.source ?? null, asOf: l.asOf, note: l.note, top: l.top ?? null, total: all.length, excluded: all.length - pool.length, failed: pool.filter(h => h.state === 'Prüfen').length, signals: sig.length, hits };
+    return { id: l.id, name: l.name, source: l.source ?? null, asOf: l.asOf, note: l.note, top: l.top ?? null, total: all.length, excluded: all.length - pool.length, failed: pool.filter(h => h.state === 'Prüfen').length, signals: sig.length, counts, hits };
   });
   const need = new Set(lists.flatMap(l => l.hits.map(h => h.value.data_symbol!)));
   return { schema: 1, finishedAt: raw.finishedAt, request: raw.request, lists, bars: Object.fromEntries([...need].map(s => [s, raw.quotes[s]?.bars ?? []])) };

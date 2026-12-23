@@ -18,6 +18,8 @@ import { stopTouched, takeProfitReasons } from './engine/positions';
 import { assets, clusters, depotValue, giveBack, openRisk } from './engine/risk';
 import { weekdaysBetween } from './engine/time';
 import { download, exportFile, J, journalPage, journalReset, percent } from './journal';
+import { judgeFund, passes, sellReasons } from './engine/fundamentals';
+import { M, modeBar, setMode } from './mode';
 import { legendState } from './legend';
 import { book as booking, bookings, num } from './bookings';
 import { dayChange, demoWorld, depotDay, native, realWorld, type World } from './world';
@@ -49,7 +51,7 @@ const choose = (name: string) => {
 };
 const check = (name: string, entry: number, stop: number, riskPct: number) => {
   const c = w.candidates.find(x => x.name === name)!;
-  return evaluate({ ...c, entry, stop, riskPct, value: w.values.find(v => v.name === name), bars: w.history[name], today: w.today, book: w.book, prices: w.prices, history: w.history, universe: w.values }, rules);
+  return evaluate({ ...c, entry, stop, riskPct, value: w.values.find(v => v.name === name), bars: w.history[name], today: w.today, book: w.book, prices: w.prices, history: w.history, universe: w.values, fund: w.fund(name) }, rules);
 };
 /** Speichert Buchungen: in der Demo nur im Speicher, sonst in investor-data. */
 async function commit(add: Record<string, unknown>[], msg: string, done: () => void = () => {}) {
@@ -93,11 +95,18 @@ function tasks() {
     if (t.length) can.push({ name: p.name, text: 'Teilgewinn prüfen: ' + t.join(' '), go: '' });
   });
   b.planned.forEach(p => must.push({ name: p.name, text: 'Geplant. Ausführung noch nicht nachgetragen.', go: 'buchungen' }));
-  w.candidates.forEach(c => {
+  assets(b).forEach(p => {
+    if (trouble(p.name)) return;
+    const why = sellReasons(M.mode, w.history[p.name], w.fund(p.name));
+    if (why.length) can.push({ name: p.name, text: 'Verkauf prüfen: ' + why.join(' '), go: 'sell' });
+  });
+  let hidden = 0;
+  if (M.mode !== 'fund') w.candidates.forEach(c => {
     const bad = check(c.name, c.entry, c.stop, rules.risk.per_trade).checks.filter(k => k.blocking && k.status === 'FAIL').map(k => k.id);
     // Fehlt nur die Freigabe, bleibt das Signal sichtbar
     const only = bad.length === 1 && bad[0] === 'universe' && !w.values.find(v => v.name === c.name)!.tr_confirmed;
-    if (!bad.length || only) can.push({ name: c.name, text: `Chartsignal: ${LABEL[c.setup]}${only ? '. Noch nicht zum Handel freigegeben' : ''}`, go: 'pruefen' });
+    if ((!bad.length || only) && !passes(M.mode, 'Signal', w.fund(c.name).grade)) hidden++;
+    else if (!bad.length || only) can.push({ name: c.name, text: `Chartsignal: ${LABEL[c.setup]}${M.mode === 'both' && w.fund(c.name).grade === 'Solide' ? ', Fundamentaldaten solide' : ''}${only ? '. Noch nicht zum Handel freigegeben' : ''}`, go: 'pruefen' });
   });
   ideaStates().filter(s => s.ready).forEach(s => {
     const text = `Idee von ${s.idea.source}: Marke erreicht, keine Sperre`, x = can.find(t => t.name === s.idea.name && t.go === 'pruefen');
@@ -105,7 +114,7 @@ function tasks() {
   });
   const cash = w.ledger.filter(e => e.type === 'deposit' || e.type === 'cash_adjust').map(e => e.date).sort().pop();
   if (w.real && cash && Date.parse(w.today) - Date.parse(cash) > 31 * 864e5) can.push({ name: 'Cash', text: 'Seit über einem Monat nicht abgeglichen.', go: 'buchungen' });
-  return { must, can };
+  return { must, can, hidden };
 }
 const headline = (t: ReturnType<typeof tasks>) => (t.must.length ? 'Heute musst du handeln' : t.can.length ? 'Heute musst du nichts tun, kannst aber' : 'Heute nichts zu tun');
 
@@ -144,22 +153,24 @@ function positionTable(D: number): string {
 <p class="m">${all.length > TOP ? `${all.length - TOP} weitere stehen unter „Buchungen“. ` : ''}„Tag“ vergleicht mit dem Schlusskurs davor, umgerechnet in Euro.${b.positions.length ? ` Würden alle Trades genau am Stopp verkauft, verlöre das Depot ${pct(giveBack(b.positions, w.prices) / D)}.` : ''}</p>`;
 }
 
-const fresh = () => { const have = new Set(w.values.map(v => v.data_symbol)); return w.real ? new Set(live().scan?.lists.flatMap(l => l.hits).filter(h => h.state === 'Signal' && !have.has(h.value.data_symbol)).map(h => h.value.data_symbol)).size : 0; };
+const fresh = () => { const have = new Set(w.values.map(v => v.data_symbol)); return w.real ? new Set(live().scan?.lists.flatMap(l => l.hits).filter(h => h.state !== 'Prüfen' && !have.has(h.value.data_symbol) && passes(M.mode, h.state, judgeFund('stock', live().funds[h.value.data_symbol!], rules, w.today).grade)).map(h => h.value.data_symbol)).size : 0; };
 function today(t: ReturnType<typeof tasks>) {
-  const row = (x: Task) => `<div class="row"><div><b>${esc(x.name)}</b><br>${esc(x.text)}</div>${x.go === 'pruefen' ? `<button data-a="open" data-n="${esc(x.name)}" aria-label="${esc(x.name)} prüfen">Prüfen</button>` : x.go ? '<a class="btn" style="text-decoration:none" href="#buchungen">Zu den Buchungen</a>' : ''}</div>`;
+  const row = (x: Task) => `<div class="row"><div><b>${esc(x.name)}</b><br>${esc(x.text)}</div>${x.go === 'pruefen' ? `<button data-a="open" data-n="${esc(x.name)}" aria-label="${esc(x.name)} prüfen">Prüfen</button>` : x.go === 'sell' ? (w.candidates.some(c => c.name === x.name) ? `<button data-a="open" data-n="${esc(x.name)}" aria-label="${esc(x.name)} ansehen">Ansehen</button>` : '') : x.go ? '<a class="btn" style="text-decoration:none" href="#buchungen">Zu den Buchungen</a>' : ''}</div>`;
   const MOST = 12, strong = w.candidates.map(c => ({ c, rs: w.rs(c.name), d: w.high(c.name) * 100 })).filter(x => Number.isFinite(x.rs) && Number.isFinite(x.d)).sort((a, b) => b.rs - a.rs).slice(0, MOST);
   const points = strong.map(({ c, rs, d }) => {
-    const locked = !trendGate(w.history[c.name], c.setup, rules).trend || check(c.name, c.entry, c.stop, rules.risk.per_trade).checks.some(k => k.status === 'FAIL' && ['data', 'pharma'].includes(k.id));
-    return { c, locked, x: Math.max(4, Math.min(94, (d + 30) / 30 * 90 + 4)), y: Math.max(6, Math.min(94, (30 - rs) / 50 * 100)) };
+    const locked = !trendGate(w.history[c.name], c.setup, rules).trend || check(c.name, c.entry, c.stop, rules.risk.per_trade).checks.some(k => k.status === 'FAIL' && ['data', 'pharma'].includes(k.id)), weak = M.mode !== 'chart' && w.fund(c.name).grade === 'Schwach', chart = M.mode !== 'fund' && locked;
+    return { c, mark: [chart ? 'gesperrt' : '', weak ? 'schwach' : ''].filter(Boolean).join(', '), x: Math.max(4, Math.min(94, (d + 30) / 30 * 90 + 4)), y: Math.max(6, Math.min(94, (30 - rs) / 50 * 100)) };
   });
   // Beschriftungen auseinanderziehen, damit sie sich nicht überdecken
   points.forEach((p, k) => { if (k) p.y = Math.max(p.y, points[k - 1].y + 7); });
   for (let k = points.length - 1, top = 95; k >= 0; k--, top -= 7) points[k].y = Math.min(points[k].y, top);
-  return `${w.real ? refreshBar() : ''}${t.must.length ? '<h3 style="margin-top:0">Muss</h3>' + t.must.map(row).join('') : ''}
+  return `${modeBar(w.real && !Object.keys(live().funds).length)}${w.real ? refreshBar() : ''}${t.must.length ? '<h3 style="margin-top:0">Muss</h3>' + t.must.map(row).join('') : ''}
 ${t.can.length ? `<h3${t.must.length ? '' : ' style="margin-top:0"'}>Kann</h3>` + t.can.map(row).join('') : ''}
-${(n => (n ? `<p class="mut">Außerdem in der <a href="#suche" style="color:inherit">Suche</a>: ${n} ${n === 1 ? 'Wert' : 'Werte'} mit Chartsignal, die noch nicht auf deiner Watchlist stehen.</p>` : ''))(fresh())}
-<h3>Wo gerade Stärke ist</h3><p class="mut">Weiter oben: stärker als der Index über 6 Monate. Weiter rechts: näher am 52-Wochen-Hoch. ${w.values.length > MOST ? `Gezeigt werden die ${MOST} stärksten Werte der Watchlist. ` : ''}Rot umrandet: Trend nicht in Ordnung. Das zeigt nur Kursdaten und ist keine Empfehlung. Antippen öffnet die Prüfung.</p>
-<div class="map"><div class="z"></div><span class="ax" style="right:12px;top:8px">Stark und nah am Hoch</span><span class="ax" style="left:12px;bottom:8px">Schwach und weit weg</span><span class="ax" style="left:12px;top:calc(60% + 3px)">Wie der Index</span>${points.map(p => `<button data-a="open" data-n="${esc(p.c.name)}" class="pt ${p.x > 50 ? 'l' : ''} ${p.locked ? 'x' : ''}" style="${p.x > 50 ? 'right:' + (100 - p.x) : 'left:' + p.x}%;max-width:${p.x > 50 ? p.x : 100 - p.x}%;top:${p.y}%" title="${esc(p.c.name)}"><span>${esc(p.c.name.replace(/ UCITS ETF$/, ''))}${p.locked ? ', gesperrt' : ''}</span></button>`).join('')}</div>${w.real ? '' : `<p class="mut">Datenstand ${w.today.split('-').reverse().join('.')}</p>`}`;
+${t.hidden ? `<p class="mut">${t.hidden} ${t.hidden === 1 ? 'weiteres Chartsignal' : 'weitere Chartsignale'} ohne solide Fundamentaldaten. Zu sehen mit dem Schalter auf „Chart“.</p>` : ''}
+${M.mode === 'fund' ? (n => `<p>${n} ${n === 1 ? 'Wert' : 'Werte'} deiner <a href="#watchlist" style="color:inherit">Watchlist</a> ${n === 1 ? 'ist' : 'sind'} fundamental solide.</p>`)(w.values.filter(v => w.fund(v.name).grade === 'Solide').length) : ''}
+${(n => (n ? `<p class="mut">Außerdem in der <a href="#suche" style="color:inherit">Suche</a>: ${n} Treffer, die noch nicht auf deiner Watchlist stehen.</p>` : ''))(fresh())}
+<h3>Wo gerade Stärke ist</h3><p class="mut">Weiter oben: stärker als der Index über 6 Monate. Weiter rechts: näher am 52-Wochen-Hoch. ${w.values.length > MOST ? `Gezeigt werden die ${MOST} stärksten Werte der Watchlist. ` : ''}Rot umrandet: ${M.mode === 'chart' ? 'Trend nicht in Ordnung' : M.mode === 'fund' ? 'Fundamentaldaten schwach' : 'Trend nicht in Ordnung oder Fundamentaldaten schwach'}. Das zeigt nur Kursdaten und ist keine Empfehlung. Antippen öffnet die Prüfung.</p>
+<div class="map"><div class="z"></div><span class="ax" style="right:12px;top:8px">Stark und nah am Hoch</span><span class="ax" style="left:12px;bottom:8px">Schwach und weit weg</span><span class="ax" style="left:12px;top:calc(60% + 3px)">Wie der Index</span>${points.map(p => `<button data-a="open" data-n="${esc(p.c.name)}" class="pt ${p.x > 50 ? 'l' : ''} ${p.mark ? 'x' : ''}" style="${p.x > 50 ? 'right:' + (100 - p.x) : 'left:' + p.x}%;max-width:${p.x > 50 ? p.x : 100 - p.x}%;top:${p.y}%" title="${esc(p.c.name)}"><span>${esc(p.c.name.replace(/ UCITS ETF$/, ''))}${p.mark ? ', ' + p.mark : ''}</span></button>`).join('')}</div>${w.real ? '' : `<p class="mut">Datenstand ${w.today.split('-').reverse().join('.')}</p>`}`;
 }
 
 function examine() {
@@ -209,7 +220,7 @@ function render() {
     return;
   }
   try {
-    if (v === 'suche') { $('app').innerHTML = search(rules, l.scan, l.data!.values, refreshBar(), S.busy, l.scanning, new Set(readIdeas(l.data!.ledger).filter(i => !i.ended && i.until >= berlin()).map(i => l.data!.values.find(v => v.name === i.name)?.data_symbol ?? null))); searchPaint(l.scan, S.lines); return; }
+    if (v === 'suche') { $('app').innerHTML = search(rules, l.scan, l.data!.values, refreshBar(), S.busy, l.scanning, new Set(readIdeas(l.data!.ledger).filter(i => !i.ended && i.until >= berlin()).map(i => l.data!.values.find(v => v.name === i.name)?.data_symbol ?? null)), l.funds); searchPaint(l.scan, S.lines); return; }
     const real = w?.real; w = world();
     if (real !== w.real || !S.form.name) choose('');
     if (v === 'dashboard') { const t = tasks(); hero(t); $('app').innerHTML = today(t); } else if (v === 'pruefen') { $('app').innerHTML = examine(); paint(); } else if (v === 'ideen') { void loadNames(); $('app').innerHTML = ideasPage(w, ideaStates(), rules, S.busy); hits(); } else if (v === 'journal') $('app').innerHTML = journalPage(w, rules, S.busy); else $('app').innerHTML = bookings(w, rules, S.amounts, S.busy);
@@ -247,6 +258,7 @@ document.addEventListener('click', ev => {
   const b = (ev.target as Element).closest<HTMLElement>('[data-a]');
   if (!b) return;
   if (b.dataset.a!.startsWith('w-')) { watchlistClick(b, update); return; }
+  if (b.dataset.a === 'mode') { setMode(b.dataset.m); render(); return; }
   if (b.dataset.a === 'b-open') { S.amounts = true; render(); return; }
   if (b.dataset.a!.startsWith('b-')) {
     try { const x = booking(b.dataset.a!, b.dataset.id!, id => (document.getElementById(id) as HTMLInputElement).value, w); void commit(x.add, x.msg); }

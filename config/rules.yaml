@@ -42,7 +42,15 @@ ideas:
   min_sample: 20           # darunter ist eine Auswertung nicht aussagekräftig
 journal:
   min_sample: 20           # darunter ist die Auswertung der Trades nicht aussagekräftig
+fundamentals:              # Grenzen gesetzt am 23.12.2026, angelehnt an Levermann, MSCI Quality, CAN SLIM, Zacks und Morningstar
+  revision_drop: 0.02      # so weit darf die Gewinnschätzung in 90 Tagen sinken
+  debt_max: 3              # Nettoschulden je Jahresgewinn vor Zinsen, Steuern, Abschreibungen
+  debt_max_heavy: 5        # dasselbe für Versorger und Immobilien
+  margin_min: 0.06         # Betriebsgewinn vom Umsatz
+  roe_min: 0.10            # Eigenkapitalrendite, nur Banken und Versicherer
+  max_age_days: 30         # ältere Daten zählen als fehlend
 explain:
+  fundamentals: Der Chart sagt, wann. Die Fundamentaldaten sagen, ob die Firma gesund ist.
   data: Mit alten oder lückenhaften Kursen ist jede Prüfung wertlos.
   universe: Du handelst nur, was du kennst und selbst freigegeben hast.
   pharma: Eine einzige Studie kann eine Pharma-Aktie über Nacht einbrechen lassen.

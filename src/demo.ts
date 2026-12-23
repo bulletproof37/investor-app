@@ -1,3 +1,4 @@
+import type { Fund } from './engine/fundamentals';
 import type { Entry } from './engine/ledger';
 import type { Bar, Setup, Value } from './engine/types';
 
@@ -65,6 +66,12 @@ export const HISTORY: Record<string, Bar[]> = {
   'Beispiel Rüstung AG': series(8, 88.3, FALL),
 };
 export const PRICES: Record<string, number> = Object.fromEntries(Object.entries(HISTORY).map(([k, b]) => [k, Math.round(b[b.length - 1].close * 100) / 100]));
+
+const fund = (o: Partial<Fund> = {}): Fund => ({ at: TODAY, kind: '', quarter: '2026-09-30', growth: 0.14, income: 80, fcf: 60, eps: 4.1, eps90: 4, net_debt: 90, ebitda: 140, margin: 0.17, roe: 0.19, pe: 24, ...o });
+export const FUNDS: Record<string, Fund> = {
+  'Beispiel Halbleiter AG': fund({ growth: 0.31, margin: 0.34, net_debt: -50, pe: 38 }), 'Beispiel Cyber AG': fund({ growth: -0.04, eps: 3.5, margin: 0.05, pe: 61 }),
+  'Beispiel Robotik AG': fund(), 'Beispiel Chip Inc.': fund({ eps: 3.7, pe: 45 }), 'Beispiel Biotech AG': fund({ income: -20, fcf: -30, pe: null }), 'Beispiel Rüstung AG': fund({ growth: 0.22, pe: 29 }),
+};
 
 const D = (i: number) => DATES[i];
 /** Abgeschlossener Trade: Stück zu Kurs, Verkäufe als [Tag, Stück, Kurs] */

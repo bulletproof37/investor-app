@@ -1,4 +1,5 @@
 import { trendGate } from './gate';
+import type { FundVerdict } from './fundamentals';
 import { correlation } from './indicators';
 import type { Book } from './ledger';
 import { assets, clusters, depotValue, openRisk, type Prices } from './risk';
@@ -11,6 +12,7 @@ export interface Input {
   /** null: kein Termin bekannt */ earnings: string | null; today: string;
   book: Book; prices: Prices; history: Record<string, Bar[]>; universe: Value[];
   /** Bekannter Mangel der Kursdaten, z. B. fehlgeschlagener Abruf */ trouble?: string | null;
+  fund?: FundVerdict;
 }
 export interface Evaluation { checks: Check[]; blocked: boolean; size: Size; depot: number; totalRisk: number; clusterShare: number; needsClusterAck: boolean }
 
@@ -61,6 +63,8 @@ export function evaluate(i: Input, r: Rules): Evaluation {
     add('fees', false, over ? 'WARN' : 'OK', 'Gebühren', `Kauf und Verkauf kosten ${over ? 'mehr als' : 'höchstens'} ${pct(r.fees.warn_round_trip, 0)} des Einsatzes.`);
     if (v) add('cluster', false, lump ? 'WARN' : 'OK', share >= r.cluster.high ? 'Hohes Klumpenrisiko' : 'Klumpenrisiko', `${v.cluster} danach ${pct(share)} des Depots. Minus ${pct(r.cluster.shock, 0)} darin kosten ${pct(share * r.cluster.shock)} des Depots.`);
   }
+  const f = i.fund;
+  if (f && f.grade !== 'ETF') add('fundamentals', false, f.grade === 'Solide' ? 'OK' : 'WARN', 'Fundamentaldaten', `${f.grade === 'Offen' ? 'Kein Urteil' : f.grade}. ${f.reason}${f.pe ? ` KGV ${f.pe.toLocaleString('de-DE', { maximumFractionDigits: 0 })}, nur zur Information.` : ''}`);
   const twins = assets(book).map(p => ({ n: p.name, c: i.history[p.name] && !broken ? correlation(i.bars, i.history[p.name], r.cluster.correlation_days) : NaN })).filter(x => x.c >= r.cluster.correlation_warn);
   add('correlation', false, twins.length ? 'WARN' : 'OK', 'Gleichlauf', twins.length ? `Läuft stark mit: ${twins.map(x => x.n).join(', ')}.` : 'Kein starker Gleichlauf mit offenen Positionen.');
   if (v?.type !== 'etf') {
