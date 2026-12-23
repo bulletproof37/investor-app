@@ -41,7 +41,7 @@ export function evaluate(i: Input, r: Rules): Evaluation {
   const pharma = v?.sector === 'pharma_healthcare';
   add('pharma', true, pharma && v!.type !== 'etf' ? 'FAIL' : 'OK', 'Pharma nur als ETF', !pharma ? 'Nicht betroffen.' : v!.type === 'etf' ? 'Ist ein ETF.' : 'Das ist eine Pharma-Einzelaktie.');
 
-  const g = broken ? { ok: false, reasons: ['Ohne gültige Kurse nicht prüfbar.'] } : trendGate(i.bars, i.setup, r);
+  const g = broken ? { ok: false, trend: false, reasons: ['Ohne gültige Kurse nicht prüfbar.'] } : trendGate(i.bars, i.setup, r);
   add('trend', true, g.ok ? 'OK' : 'FAIL', 'Kein fallender Chart', g.reasons.join(' '));
   add('stop', true, size.valid ? 'OK' : 'FAIL', 'Stopp vor dem Einstieg', size.valid ? `Stopp liegt ${pct(1 - i.stop / i.entry)} unter dem Einstieg.` : 'Der Stopp muss über null und unter dem Einstieg liegen.');
 

@@ -1,0 +1,130 @@
+import { drawChart, lineButtons, type LineKey } from './chart';
+import { parseBenchmarks, parseUniverse } from './engine/config';
+import { pct } from './engine/evaluate';
+import { trendGate } from './engine/gate';
+import { distanceToHigh, relativeStrength } from './engine/indicators';
+import { weekdaysBetween } from './engine/time';
+import type { Rules, Value } from './engine/types';
+import { Repo, validRepo } from './github';
+import { parsePrices, parseStatus, refresh, type FetchStatus, type Quote } from './market';
+
+const KEY = 'setup-depot.token', REPO = 'setup-depot.repo', WAIT = 120_000;
+const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const store = (kind: 'sessionStorage' | 'localStorage') => ({
+  get: (k: string) => { try { return window[kind].getItem(k); } catch { return null; } },
+  set: (k: string, v: string) => { try { window[kind].setItem(k, v); } catch { /* privater Modus: gilt dann nur bis zum Neuladen */ } },
+  del: (k: string) => { try { window[kind].removeItem(k); } catch { /* nichts gespeichert */ } },
+});
+const session = store('sessionStorage'), local = store('localStorage');
+
+const owner = /^([a-z0-9-]+)\.github\.io$/i.exec(location.hostname)?.[1];
+const W = {
+  token: session.get(KEY) ?? local.get(KEY) ?? '', repo: local.get(REPO) ?? (owner ? `${owner}/investor-data` : ''),
+  data: null as { values: Value[]; bench: Record<string, string>; quotes: Record<string, Quote>; status: FetchStatus } | null,
+  loading: false, refreshing: false, lastRefresh: 0, error: '', info: '', filter: 'Alle', open: '',
+};
+const SECTOR: Record<string, string> = { ki_semiconductors: 'Halbleiter', robotics_automation: 'Robotik', datacenter_energy: 'Rechenzentren', defence: 'Defence', big_tech: 'Big Tech', cybersecurity: 'Cybersecurity', pharma_healthcare: 'Pharma', other: 'Sonstige' };
+const money = (x: number, c: string) => x.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + c;
+const signed = (x: number) => (Number.isFinite(x) ? (x < 0 ? '−' : '+') + pct(Math.abs(x)) : 'keine Angabe');
+const when = (iso: string) => new Date(iso).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const day = (d: string) => d.split('-').reverse().join('.');
+
+async function loadAll() {
+  const r = new Repo(W.repo, W.token);
+  const [uni, prices, status] = await Promise.all([r.text('config/universe.yaml'), r.text('prices.json', 'prices'), r.text('status.json', 'prices')]);
+  W.data = { values: parseUniverse(uni), bench: parseBenchmarks(uni), quotes: parsePrices(prices), status: parseStatus(status) };
+}
+async function run(work: () => Promise<void>, flag: 'loading' | 'refreshing', render: () => void) {
+  if (W.loading || W.refreshing) return;
+  W[flag] = true; W.error = W.info = ''; render();
+  try { await work(); } catch (e) { W.error = e instanceof Error ? e.message : String(e); }
+  W[flag] = false; render();
+}
+
+const connect = () => `<h2>Mit deinem Speicher verbinden</h2><p>Die echten Kurse liegen in deinem privaten Repository. Dafür braucht dieses Gerät einmal deinen Zugangsschlüssel.</p>
+<details><summary>So erstellst du den Schlüssel</summary><ol><li>Öffne <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">GitHub: neuer Fine-grained Token</a>.</li><li>Name: Setup-Depot. Ablauf: zum Beispiel 90 Tage.</li><li>Repository access: „Only select repositories“ und dort nur <b>investor-data</b>.</li><li>Permissions: „Contents“ auf „Read and write“. Sonst nichts.</li><li>Erstellen, kopieren und hier einfügen.</li></ol></details>
+<div class="form fi" style="margin-top:14px"><label>Repository<input id="w-repo" autocomplete="off" spellcheck="false" value="${esc(W.repo)}" placeholder="name/investor-data"></label><label>Zugangsschlüssel<input id="w-token" type="password" autocomplete="off" spellcheck="false"></label></div>
+<label style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="w-keep" style="width:24px;min-height:24px;flex:none;margin:0">Auf diesem Gerät merken. Nur auf eigenen Geräten ankreuzen.</label>
+<div class="acts"><button class="pri" data-a="w-connect"${W.loading ? ' disabled' : ''}>${W.loading ? 'Verbinde …' : 'Verbinden'}</button></div>${note()}`;
+const note = () => (W.error ? `<p role="alert"><b class="FAIL">Fehler:</b> ${esc(W.error)}</p>` : W.info ? `<p>${esc(W.info)}</p>` : '');
+
+function judge(v: Value, q: Quote | undefined, r: Rules, bench: Quote | undefined) {
+  const b = q?.bars ?? [], last = b[b.length - 1];
+  if (!q || !last) return null;
+  const today = new Date().toLocaleDateString('sv-SE'), stale = weekdaysBetween(last.date, today) > r.data.max_stale_weekdays;
+  const setups = v.type === 'etf' ? (['sector_etf'] as const) : (['breakout', 'pullback'] as const);
+  const gates = setups.map(s => trendGate(b, s, r)), hit = gates.find(g => g.ok), banned = v.type === 'stock' && v.sector === 'pharma_healthcare';
+  const trouble = q.error ? `Abruf fehlgeschlagen: ${q.error}. Letzter gültiger Stand vom ${day(last.date)}.` : q.problem ?? (stale ? `Kurse sind veraltet, Stand ${day(last.date)}.` : '');
+  const state = trouble ? 'Prüfen' : banned || !gates[0].trend ? 'Gesperrt' : hit ? 'Signal' : 'Ruhig';
+  const reason = trouble || (banned ? 'Pharma ist nur als ETF erlaubt.' : hit ? hit.reasons.join(' ') : gates[0].trend ? 'Aufwärtstrend, aber noch kein Kaufsignal.' : gates[0].reasons.join(' '));
+  return { last, state, reason, change: b.length > 1 ? last.close / b[b.length - 2].close - 1 : NaN, rs: bench?.bars.length && !bench.problem ? relativeStrength(b, bench.bars, 126) : NaN, high: distanceToHigh(b) };
+}
+
+export function watchlist(r: Rules): string {
+  if (!W.token || (!W.data && !W.loading && W.error)) return connect();
+  if (!W.data) {
+    if (!W.loading) queueMicrotask(() => document.dispatchEvent(new CustomEvent('w-load')));
+    return '<h2>Kurse werden geladen …</h2>';
+  }
+  const { values, quotes, bench, status } = W.data;
+  const rows = values.map(v => ({ v, q: v.data_symbol ? quotes[v.data_symbol] : undefined })).map(x => ({ ...x, j: judge(x.v, x.q, r, quotes[bench[x.v.currency ?? '']]) }));
+  const order = ['Signal', 'Prüfen', 'Ruhig', 'Gesperrt'];
+  const shown = rows.filter(x => W.filter === 'Alle' || (W.filter === 'ETFs' ? x.v.type === 'etf' : x.v.sector === W.filter))
+    .sort((a, b) => order.indexOf(a.j?.state ?? 'Prüfen') - order.indexOf(b.j?.state ?? 'Prüfen') || (b.j?.rs || -1e9) - (a.j?.rs || -1e9));
+  const signals = rows.filter(x => x.j?.state === 'Signal').length, bad = Object.keys(status.failed).length;
+  const cool = Date.now() - W.lastRefresh < WAIT;
+  return `<h2>${signals} von ${rows.length} Werten mit Chartsignal</h2>
+<div class="acts" style="align-items:center"><button class="pri" data-a="w-refresh"${W.refreshing || cool ? ' disabled' : ''}>${W.refreshing ? 'Kurse werden geholt …' : 'Kurse jetzt aktualisieren'}</button><span class="mut">${W.refreshing ? 'Das dauert meist ein bis zwei Minuten. Du kannst weiterarbeiten.' : `Zuletzt abgerufen: ${when(status.finishedAt)} Uhr${bad ? `, ${bad} von ${status.total} fehlgeschlagen` : ''}`}</span></div>${note()}
+<p class="mut">Signale entstehen nur aus abgeschlossenen Handelstagen. Der laufende Kurs steht getrennt daneben und kann verzögert sein. Ein Chartsignal ist keine Empfehlung.</p>
+<div class="acts" role="group" aria-label="Filtern">${['Alle', 'ETFs', ...new Set(values.map(v => v.sector))].map(f => `<button data-a="w-filter" data-f="${esc(f)}" aria-pressed="${f === W.filter}"${f === W.filter ? ' class="pri"' : ''}>${esc(SECTOR[f] ?? f)}</button>`).join('')}</div>
+${shown.map(({ v, q, j }) => {
+    const cls = j?.state === 'Signal' ? 'OK' : j?.state === 'Gesperrt' ? 'FAIL' : j?.state === 'Ruhig' ? '' : 'WARN', cur = v.currency ?? '', open = W.open === v.name;
+    return `<div class="row"><span class="st ${cls}">${j?.state ?? 'Prüfen'}</span><div><b>${esc(v.name)}</b><br><span class="mut">${esc(j?.reason ?? (q?.error ? 'Abruf fehlgeschlagen: ' + q.error : 'Noch keine Kursdaten.'))}</span></div>${j ? `<div><b>${money(j.last.close, cur)}</b> ${signed(j.change)}<br><span class="mut">Schluss ${day(j.last.date)}${q!.live ? `, aktuell ${money(q!.live.price, cur)} (${when(q!.live.time)})` : ''}</span></div><div><b>${Number.isFinite(j.rs) ? (j.rs < 0 ? '−' : '+') + Math.abs(j.rs).toFixed(0) + ' Punkte' : 'keine Angabe'}</b><br><span class="mut">zum Index in 6 Monaten, ${pct(Math.abs(j.high))} unter Hoch</span></div><button data-a="w-open" data-n="${esc(v.name)}" aria-expanded="${open}" aria-label="Chart zu ${esc(v.name)}">${open ? 'Schließen' : 'Chart'}</button>` : ''}</div>${open && j ? `<div class="box" style="background:none;padding:14px 0"><div id="w-chart" style="height:460px" role="img" aria-label="Kerzenchart ${esc(v.name)}"></div><div class="lns" role="group" aria-label="Linien im Chart">@@LINES@@</div><p class="mut">${v.type === 'stock' ? `Quartalszahlen: ${q!.earnings ? day(q!.earnings) : 'Termin unbekannt'}. ` : ''}${v.isin ? `ISIN ${esc(v.isin)}. ` : 'ISIN noch nicht belegt. '}${v.tr_confirmed ? 'Zum Handel freigegeben.' : 'Wird nur beobachtet, noch nicht freigegeben.'}</p><div class="acts">${v.tradingview_symbol ? `<a class="btn" style="text-decoration:none" target="_blank" rel="noopener noreferrer" href="https://de.tradingview.com/chart/?symbol=${encodeURIComponent(v.tradingview_symbol)}">In TradingView öffnen</a>` : ''}</div><p class="mut">Chart: <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" style="color:inherit">TradingView Lightweight Charts</a></p></div>` : ''}`;
+  }).join('')}
+<div class="acts"><button data-a="w-logout">Verbindung auf diesem Gerät trennen</button></div>`;
+}
+
+export function watchlistPaint(on: Record<LineKey, boolean>) {
+  const box = document.getElementById('w-chart'), v = W.data?.values.find(x => x.name === W.open);
+  if (!box || !v?.data_symbol) return;
+  const l = box.nextElementSibling;
+  if (l?.textContent === '@@LINES@@') l.innerHTML = lineButtons(on);
+  drawChart(box, W.data!.quotes[v.data_symbol].bars, NaN, NaN, on);
+}
+export const watchlistReady = () => W.data !== null;
+export const closeSettings = () => { W.open = ''; if (W.data) W.error = W.info = ''; };
+
+let again: () => void = () => {};
+export const watchlistStart = (render: () => void) => { again = render; };
+document.addEventListener('w-load', () => { void run(loadAll, 'loading', again); });
+
+export function watchlistClick(b: HTMLElement, render: () => void) {
+  const val = (id: string) => (document.getElementById(id) as HTMLInputElement).value.trim();
+  switch (b.dataset.a) {
+    case 'w-connect': {
+      const repo = val('w-repo'), token = val('w-token'), keep = (document.getElementById('w-keep') as HTMLInputElement).checked;
+      if (!validRepo(repo) || !token) { W.error = 'Bitte Repository (name/investor-data) und Schlüssel eintragen.'; W.repo = repo; render(); return; }
+      W.repo = repo; W.token = token; W.data = null;
+      void run(async () => {
+        try { await loadAll(); } catch (e) { W.token = ''; throw e; }
+        // erst speichern, wenn der Schlüssel nachweislich funktioniert
+        local.set(REPO, repo); (keep ? local : session).set(KEY, token); (keep ? session : local).del(KEY);
+      }, 'loading', render);
+      return;
+    }
+    case 'w-logout': session.del(KEY); local.del(KEY); W.token = ''; W.data = null; W.error = W.info = W.open = ''; break;
+    case 'w-filter': W.filter = b.dataset.f!; W.open = ''; break;
+    case 'w-open': W.open = W.open === b.dataset.n ? '' : b.dataset.n!; break;
+    case 'w-refresh':
+      if (Date.now() - W.lastRefresh < WAIT) return;
+      W.lastRefresh = Date.now(); setTimeout(render, WAIT + 100);
+      void run(async () => {
+        const s = await refresh(new Repo(W.repo, W.token), crypto.randomUUID(), ms => new Promise(f => setTimeout(f, ms)));
+        await loadAll();
+        const n = Object.keys(s.failed).length;
+        W.info = n ? `Aktualisiert. ${n} Werte konnten nicht geladen werden und zeigen den letzten gültigen Stand.` : 'Alle Kurse sind aktualisiert.';
+      }, 'refreshing', render);
+      return;
+  }
+  render();
+}

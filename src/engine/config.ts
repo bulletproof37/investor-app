@@ -28,6 +28,13 @@ export function parseRules(text: string): Rules {
   return r;
 }
 
+/** Vergleichsindex je Währung, z. B. USD → SPY. */
+export function parseBenchmarks(text: string): Record<string, string> {
+  const x = load(text);
+  if (!isObj(x) || !isObj(x.benchmarks)) throw new Error('universe.yaml: Abschnitt benchmarks fehlt');
+  return x.benchmarks as Record<string, string>;
+}
+
 export function parseUniverse(text: string): Value[] {
   const x = load(text);
   if (!isObj(x) || x.schema !== 1 || !Array.isArray(x.values)) throw new Error('universe.yaml: unbekanntes Format');

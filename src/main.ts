@@ -4,12 +4,13 @@ import '@fontsource/inter/latin-600.css';
 import '@fontsource/inter/latin-700.css';
 import './style.css';
 import rulesText from '../config/rules.yaml?raw';
-import { drawChart, LINES, type LineKey } from './chart';
+import { drawChart, lineButtons, LINES, type LineKey } from './chart';
 import * as demo from './demo';
 import { parseRules } from './engine/config';
 import { evaluate, pct } from './engine/evaluate';
 import { distanceToHigh, relativeStrength } from './engine/indicators';
 import { readLedger, type Entry } from './engine/ledger';
+import { closeSettings, watchlist, watchlistClick, watchlistPaint, watchlistStart, watchlistReady } from './watchlist';
 import { stopTouched, takeProfitReasons } from './engine/positions';
 import { clusters, crash, giveBack, marketValue, openRisk } from './engine/risk';
 
@@ -113,7 +114,7 @@ function examine() {
   return `<h2>${esc(c.name)}: ${r.blocked ? 'gesperrt' : 'keine Sperre, du entscheidest'}</h2>
 <div class="form"><label>Kandidat<select id="cand">${demo.CANDIDATES.map((x, i) => `<option value="${i}"${i === f.i ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label><label>Einstieg in €<input id="entry" inputmode="decimal" autocomplete="off" value="${esc(f.entry)}"></label><label>Stopp in €<input id="stop" inputmode="decimal" autocomplete="off" value="${esc(f.stop)}"></label><label>Risiko<select id="risk">${[0.005, 0.0075, 0.01, 0.0125, 0.015].map(x => `<option value="${x}"${x === f.risk ? ' selected' : ''}>${de(x * 100)} %</option>`).join('')}</select></label></div>
 <div class="split"><section><div id="chart" style="height:460px" role="img" aria-label="Kerzenchart mit Einstieg, Stopp und Hilfslinien"></div><p class="mut">Simulierter Verlauf</p>
-<div class="lns" role="group" aria-label="Linien im Chart">${LINES.map(([k, n, col]) => `<button data-a="line" data-k="${k}" aria-pressed="${S.lines[k]}"><i style="background:${col}"></i>${n}</button>`).join('')}</div>
+<div class="lns" role="group" aria-label="Linien im Chart">${lineButtons(S.lines)}</div>
 <details><summary>Was bedeuten die Linien?</summary>${LINES.map(l => `<p class="mut"><b>${l[1]}:</b> ${l[3]}</p>`).join('')}<p class="mut">Fibonacci und Zonen dienen nur der Orientierung. Bei den Prüfungen zählen sie nicht mit.</p></details>
 <p class="mut">Chart: <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" style="color:inherit">TradingView Lightweight Charts</a></p>
 ${v.tradingview_symbol ? `<a class="btn" style="text-decoration:none" target="_blank" rel="noopener noreferrer" href="https://de.tradingview.com/chart/?symbol=${encodeURIComponent(v.tradingview_symbol)}">In TradingView öffnen</a>` : '<p class="mut">Der Link zu TradingView erscheint bei echten Werten.</p>'}
@@ -127,23 +128,26 @@ Limit-Order: ${z.qty} Stück zu ${eur(entry)}
 Danach Stop-Order: ${z.qty} Stück bei ${eur(stop)}${v.us ? '\nErst nach US-Börsenöffnung' : ''}</pre><div class="acts"><button data-a="copy">Notiz kopieren</button><button data-a="qty">Wieder verbergen</button></div>` : '<p class="mut">Die Stückzahl ist verborgen, weil sich daraus der Depotwert errechnen lässt.</p><button data-a="qty">Stückzahl zeigen</button>'}`}</section></div>`;
 }
 
-const VIEWS = { heute: 'Heute', pruefen: 'Prüfen' } as const;
-const view = () => (location.hash === '#pruefen' ? 'pruefen' : 'heute');
+const VIEWS = { heute: 'Heute', watchlist: 'Watchlist', pruefen: 'Prüfen' } as const;
+const view = (): keyof typeof VIEWS => (location.hash === '#pruefen' ? 'pruefen' : location.hash === '#watchlist' ? 'watchlist' : 'heute');
 const paint = () => { const box = document.getElementById('chart'); if (box) drawChart(box, demo.HISTORY[demo.CANDIDATES[S.form.i].name], num(S.form.entry), num(S.form.stop), S.lines); };
 function render() {
   const v = view();
   $('nav').innerHTML = Object.entries(VIEWS).map(([k, n]) => `<a href="#${k}"${k === v ? ' aria-current="page"' : ''}>${n}</a>`).join('');
   $('msg').textContent = S.msg;
+  $('mode').textContent = v === 'watchlist' ? (watchlistReady() ? 'Echte Kurse aus deinem privaten Speicher' : 'Nicht verbunden') : 'Demomodus mit fiktiven Werten und simulierten Kursen';
+  if (v === 'watchlist') { $('hero').innerHTML = ''; $('app').innerHTML = watchlist(rules); watchlistPaint(S.lines); return; }
   if (v === 'heute') { const t = tasks(); hero(t); $('app').innerHTML = today(t); } else { $('hero').innerHTML = ''; $('app').innerHTML = examine(); paint(); }
 }
 
 document.addEventListener('click', ev => {
   const b = (ev.target as Element).closest<HTMLElement>('[data-a]');
   if (!b) return;
+  if (b.dataset.a!.startsWith('w-')) { watchlistClick(b, () => { if (view() === 'watchlist') render(); }); return; }
   const c = demo.CANDIDATES[S.form.i];
   switch (b.dataset.a) {
     case 'sim': S.sim.cluster = b.dataset.c!; if (!S.sim.drop) S.sim.drop = 15; $<HTMLInputElement>('sim').value = String(-S.sim.drop); simulate(); return;
-    case 'line': { const k = b.dataset.k as LineKey; S.lines[k] = !S.lines[k]; b.setAttribute('aria-pressed', String(S.lines[k])); paint(); return; }
+    case 'line': { const k = b.dataset.k as LineKey; S.lines[k] = !S.lines[k]; b.setAttribute('aria-pressed', String(S.lines[k])); paint(); watchlistPaint(S.lines); return; }
     case 'copy': navigator.clipboard.writeText($('note').textContent!).then(() => { $('msg').textContent = 'Notiz kopiert.'; }, () => { $('msg').textContent = 'Kopieren nicht möglich. Bitte den Text markieren.'; }); return;
     case 'open': choose(Number(b.dataset.i)); S.msg = ''; if (view() === 'pruefen') break; location.hash = 'pruefen'; return;
     case 'qty': S.showQty = !S.showQty; break;
@@ -175,6 +179,7 @@ document.addEventListener('input', ev => {
   el?.focus();
   if (el && at !== null) el.setSelectionRange(at, at);
 });
-addEventListener('hashchange', () => { S.showQty = false; render(); scrollTo(0, 0); S.msg = ''; });
+addEventListener('hashchange', () => { S.showQty = false; closeSettings(); render(); scrollTo(0, 0); S.msg = ''; });
+watchlistStart(() => { if (view() === 'watchlist') render(); });
 choose(0);
 render();

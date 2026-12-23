@@ -13,6 +13,8 @@ export const LINES = [
 ] as const;
 export type LineKey = (typeof LINES)[number][0];
 
+export const lineButtons = (on: Record<LineKey, boolean>) => LINES.map(([k, n, col]) => `<button data-a="line" data-k="${k}" aria-pressed="${on[k]}"><i style="background:${col}"></i>${n}</button>`).join('');
+
 const VISIBLE = 130;
 let chart: IChartApi | null = null;
 const de = (x: number) => x.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
