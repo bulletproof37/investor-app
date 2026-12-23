@@ -13,7 +13,7 @@ fees:
   warn_partial_sale: 0.005
 trend:
   min_history: 220
-  slope_days: 20           # SMA 50 muss höher sein als vor so vielen Handelstagen
+  slope_days: 20           # steigt heißt: höher als vor so vielen Handelstagen (SMA 50 und SMA 200)
   swing_days: 3            # Tage links und rechts eines Zwischentiefs
   higher_low_max_age: 15   # Vorschlag: höheres Tief darf höchstens so alt sein
   breakout_days: 20

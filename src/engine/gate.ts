@@ -16,7 +16,9 @@ export function trendGate(b: Bar[], setup: Setup, r: Rules): GateResult {
   const last = b[n - 1], s50 = sma(c, 50), s200 = sma(c, 200), bad: string[] = [];
   if (!(last.close > s200)) bad.push('Schluss liegt nicht über der 200-Tage-Linie.');
   if (!(s50 > s200)) bad.push('50-Tage-Linie liegt nicht über der 200-Tage-Linie.');
-  if (!(s50 > sma(c, 50, n - 1 - t.slope_days))) bad.push('50-Tage-Linie steigt nicht.');
+  // Nach einer Korrektur hinkt die 50-Tage-Linie nach: Dann genügt, dass der Kurs sie zurückerobert hat und der lange Trend steigt
+  const rises = (k: number, now: number) => now > sma(c, k, n - 1 - t.slope_days), above = last.close > s50;
+  if (!rises(50, s50) && !(above && rises(200, s200))) bad.push(above ? '50-Tage-Linie und 200-Tage-Linie steigen nicht.' : '50-Tage-Linie steigt nicht, und der Kurs liegt nicht darüber.');
   if (bad.length) return { ok: false, trend: false, reasons: bad };
 
   const pull = higherLow(b, r) && last.close > b[n - 2].high;

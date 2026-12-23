@@ -71,6 +71,25 @@ describe('Kein Einstieg in fallende Charts', () => {
     const down = bars(up.map(v => 150 - v));
     for (const s of ['pullback', 'breakout', 'sector_etf'] as const) expect(trendGate(down, s, rules).ok).toBe(false);
   });
+  describe('nach einer Korrektur', () => {
+    // langer Anstieg, Rutsch, dann Erholung bis `end`: Die 50-Tage-Linie fällt noch, die 200-Tage-Linie steigt
+    const fall = (end: number) => bars([...Array.from({ length: 230 }, (_, i) => 100 + i * 0.5), ...Array.from({ length: 20 }, (_, i) => 214 - i * 2), ...Array.from({ length: 20 }, (_, i) => 176 + (end - 176) * (i + 1) / 20)]);
+    const line = (b: ReturnType<typeof bars>, k: number, back = 0) => sma(b.map(x => x.close), k, b.length - 1 - back);
+    it('reicht der Kurs über der 50-Tage-Linie, wenn die 200-Tage-Linie steigt', () => {
+      const b = fall(212);
+      expect(line(b, 50)).toBeLessThan(line(b, 50, 20)); expect(line(b, 200)).toBeGreaterThan(line(b, 200, 20)); expect(b[b.length - 1].close).toBeGreaterThan(line(b, 50));
+      expect(trendGate(b, 'pullback', rules).trend).toBe(true);
+    });
+    it('bleibt gesperrt, solange der Kurs unter der 50-Tage-Linie liegt', () => {
+      const b = fall(186);
+      expect(b[b.length - 1].close).toBeGreaterThan(line(b, 200)); expect(line(b, 50)).toBeGreaterThan(line(b, 200));
+      expect(trendGate(b, 'pullback', rules)).toEqual({ ok: false, trend: false, reasons: ['50-Tage-Linie steigt nicht, und der Kurs liegt nicht darüber.'] });
+    });
+    it('bleibt gesperrt, wenn auch die 200-Tage-Linie nicht steigt', () => {
+      const b = bars([...Array(40).fill(180), ...Array(130).fill(100), ...Array(50).fill(150), ...Array(20).fill(140), ...Array(9).fill(118), 141]);
+      expect(trendGate(b, 'pullback', rules)).toMatchObject({ trend: false, reasons: ['50-Tage-Linie und 200-Tage-Linie steigen nicht.'] });
+    });
+  });
   it('Breakout braucht Volumen, ETF nicht', () => {
     const c = [...up.slice(0, 219), ...Array(20).fill(94), 97];
     expect(trendGate(bars(c), 'breakout', rules).ok).toBe(false);
