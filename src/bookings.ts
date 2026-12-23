@@ -29,6 +29,8 @@ function label(e: Entry, names: Map<string, string>): string {
     case 'reject': return `Verworfen: ${e.name}, ${e.text}`;
     case 'violation': return `Regelverstoß: ${e.name}, ${e.text}`;
     case 'note': return `Notiz: ${e.name}, ${e.text}`;
+    case 'idea': return `Idee: ${e.name}`;
+    case 'idea_end': return 'Idee entfernt';
     case 'void': return 'Eintrag aufgehoben';
   }
 }
@@ -41,7 +43,7 @@ export function bookings(w: World, r: Rules, open: boolean, busy: boolean): stri
   const sell = (id: string, name: string) => fold('Verkauf nachtragen', `<div class="form fi">${field('sd-' + id, 'Datum', w.today, 'date')}${field('sq-' + id, 'Stück')}${field('sp-' + id, 'Verkaufskurs in €', w.prices[name] ? de(Math.round(w.prices[name] * 100) / 100) : '')}${field('sf-' + id, 'Gebühr in €', de(r.fees.per_order))}</div><div class="acts">${btn('b-sell', id, 'Verkauf speichern', true)}</div>`);
   const voided = new Set(w.ledger.flatMap(e => (e.type === 'void' ? [e.ref] : [])));
   const names = new Map(w.ledger.flatMap(e => (e.type === 'plan' || e.type === 'holding' ? [[e.trade, e.name] as const] : [])));
-  const recent = w.ledger.filter(e => e.type !== 'void' && !voided.has(e.id)).slice(-10).reverse();
+  const recent = w.ledger.filter(e => !['void', 'idea', 'idea_end'].includes(e.type) && !voided.has(e.id)).slice(-10).reverse();
   return `<h2>Buchungen</h2><p class="mut">Hier trägst du nach, was bei Trade Republic wirklich passiert ist. Die App bestellt nichts.</p>
 ${b.planned.length ? '<h3>Geplant</h3>' + b.planned.map(p => `<div class="box" style="margin-bottom:14px"><b>${esc(p.name)}</b><p class="mut">Plan: ${de(p.qty)} Stück, Limit ${eur(p.limit)}, Stopp ${eur(p.stop)}</p><div class="form fi">${field('bd-' + p.id, 'Datum', w.today, 'date')}${field('bq-' + p.id, 'Stück', de(p.qty))}${field('bp-' + p.id, 'Ausführungskurs in €', de(p.limit))}${field('bf-' + p.id, 'Gebühr in €', de(r.fees.per_order))}</div><div class="acts">${btn('b-buy', p.id, 'Kauf speichern', true)}${btn('b-cancel', p.id, 'Plan streichen')}</div></div>`).join('') : ''}
 ${b.positions.length ? '<h3>Offene Trades</h3>' + b.positions.map(p => `<div class="box" style="margin-bottom:14px"><b>${esc(p.name)}</b><p class="mut">${de(p.qty)} Stück, Einstieg ${eur(p.entry)}, Stopp ${eur(p.stop)}</p>${p.stopConfirmed ? '' : `<p><b class="WARN">Stop-Order fehlt noch:</b> Stelle sie bei Trade Republic ein und bestätige sie hier.</p><div class="acts">${btn('b-stopok', p.id, 'Bei Trade Republic eingestellt', true)}</div>`}${fold('Stopp nachziehen', `<div class="form fi">${field('st-' + p.id, 'Neuer Stopp in €')}</div><p class="mut">Ein Stopp darf nur steigen.</p><div class="acts">${btn('b-stop', p.id, 'Stopp speichern', true)}</div>`)}${sell(p.id, p.name)}</div>`).join('') : ''}

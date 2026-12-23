@@ -12,6 +12,8 @@ export type Entry = Base & (
   | { type: 'stop_confirmed'; trade: string }
   | { type: 'split'; name: string; ratio: number }
   | { type: 'reject' | 'violation' | 'note'; name: string; text: string }
+  | { type: 'idea'; name: string; source: string; dir: 'up' | 'down'; mark: number; currency: string; until: string; text?: string; stop?: number; target?: number }
+  | { type: 'idea_end'; ref: string }
   | { type: 'void'; ref: string }
 );
 export interface Closed { id: string; name: string; setup: Setup; r: number; closedAt: string }
@@ -97,6 +99,7 @@ const FIELDS: Record<Entry['type'], [text: string[], numbers: string[]]> = {
   buy: [['trade'], ['qty', 'price', 'fee']], sell: [['trade'], ['qty', 'price', 'fee']],
   stop: [['trade'], ['stop']], stop_confirmed: [['trade'], []], split: [['name'], ['ratio']],
   reject: [['name', 'text'], []], violation: [['name', 'text'], []], note: [['name', 'text'], []], void: [['ref'], []],
+  idea: [['name', 'source', 'dir', 'currency', 'until'], ['mark']], idea_end: [['ref'], []],
 };
 /** Liest ledger.json streng: lieber abbrechen als mit beschädigten Buchungen rechnen. */
 export function parseLedger(text: string): Entry[] {

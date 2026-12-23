@@ -10,7 +10,7 @@ export const searchPick = (id: string) => { Q.list = id; Q.open = ''; };
 export const searchOpen = (symbol: string) => { Q.open = Q.open === symbol ? '' : symbol; };
 export const searchClose = () => { Q.open = ''; };
 
-export function search(s: Scan | null, watched: Value[], bar: string, busy: boolean, scanning: boolean): string {
+export function search(s: Scan | null, watched: Value[], bar: string, busy: boolean, scanning: boolean, ideas: Set<string | null> = new Set()): string {
   const wait = scanning ? '<p class="mut">Die Suche läuft noch. Neue Treffer erscheinen hier von selbst.</p>' : '';
   if (!s) return `<h2>Noch kein Suchergebnis</h2><p>Die Suche läuft an jedem Börsentag nach US-Schluss und nach jedem Klick auf „Kurse jetzt aktualisieren“.</p>${bar}${wait}`;
   const l = s.lists.find(x => x.id === Q.list) ?? s.lists[0], have = new Set(watched.map(v => v.data_symbol));
@@ -21,7 +21,7 @@ export function search(s: Scan | null, watched: Value[], bar: string, busy: bool
 ${l.hits.map(h => {
     const v = h.value, sym = v.data_symbol!, b = s.bars[sym] ?? [], last = b[b.length - 1], prev = b[b.length - 2], open = Q.open === sym;
     const cls = h.state === 'Signal' ? 'OK' : h.state === 'Gesperrt' ? 'FAIL' : h.state === 'Ruhig' ? '' : 'WARN', ch = last && prev ? last[4] / prev[4] - 1 : NaN;
-    return `<div class="row"><span class="st ${cls}">${h.state}</span><div><b>${esc(v.name)}</b> <span class="mut">${esc(v.cluster)}${h.also.length ? ', auch in ' + esc(h.also.join(', ')) : ''}</span><br><span class="mut">${esc(h.reason)}</span></div>
+    return `<div class="row"><span class="st ${cls}">${h.state}</span><div><b>${esc(v.name)}</b> <span class="mut">${esc(v.cluster)}${h.also.length ? ', auch in ' + esc(h.also.join(', ')) : ''}${ideas.has(sym) ? ', <b>mit deiner Idee</b>' : ''}</span><br><span class="mut">${esc(h.reason)}</span></div>
 <div>${last ? `<b>${last[4].toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${esc(v.currency ?? '')}</b>${Number.isFinite(ch) ? ` ${ch < 0 ? '−' : '+'}${pct(Math.abs(ch))}` : ''}<br><span class="mut">Schluss ${day(last[0])}</span>` : ''}</div>
 <div><b>${h.rs === null ? 'keine Angabe' : `${h.rs < 0 ? '−' : '+'}${Math.abs(h.rs).toFixed(0)} Punkte`}</b><br><span class="mut">zum Index in 6 Monaten${h.high === null ? '' : `, ${pct(Math.abs(h.high))} unter Hoch`}</span></div>
 <div class="acts" style="flex:none;margin:0">${last ? `<button data-a="s-open" data-id="${esc(sym)}" aria-expanded="${open}" aria-label="Chart zu ${esc(v.name)}">${open ? 'Schließen' : 'Chart'}</button>` : ''}${have.has(sym) ? '<span class="mut" style="align-self:center">Auf der Watchlist</span>' : `<button data-a="s-watch" data-id="${esc(sym)}" aria-label="${esc(v.name)} beobachten"${busy ? ' disabled' : ''}>Beobachten</button>`}</div></div>

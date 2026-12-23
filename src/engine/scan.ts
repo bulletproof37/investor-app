@@ -21,19 +21,36 @@ export function classify(m: Member): [string, string] {
   if (/^Health/i.test(i)) return ['pharma_healthcare', 'Pharma'];
   if (/^Semiconductor/.test(s)) return ['ki_semiconductors', 'KI-Thema'];
   if (/^Aerospace/.test(s)) return ['defence', 'Defence'];
-  const t: [RegExp, string, string][] = [[/^Information/, 'technology', 'Technologie'], [/^Communication/, 'communication', 'Kommunikation'], [/^Financ/, 'financials', 'Finanzen'], [/^Consumer/, 'consumer', 'Konsum'],
-    [/^Industrial/, 'industrials', 'Industrie'], [/^Energy/, 'energy', 'Energie'], [/^Utilit/, 'utilities', 'Versorger'], [/^Real/, 'real_estate', 'Immobilien'], [/^Material/, 'materials', 'Rohstoffe']];
+  const t: [RegExp, string, string][] = [[/^(Information|Technology)/, 'technology', 'Technologie'], [/^Communication/, 'communication', 'Kommunikation'], [/^Financ/, 'financials', 'Finanzen'], [/^Consumer/, 'consumer', 'Konsum'],
+    [/^Industrial/, 'industrials', 'Industrie'], [/^Energy/, 'energy', 'Energie'], [/^Utilit/, 'utilities', 'Versorger'], [/^Real/, 'real_estate', 'Immobilien'], [/^(Basic )?Material/, 'materials', 'Rohstoffe']];
   const hit = t.find(x => x[0].test(i));
   return hit ? [hit[1], hit[2]] : ['other', 'Sonstige'];
 }
 
-const VENUE: Record<string, string> = { DE: 'XETR', PA: 'EURONEXT', AS: 'EURONEXT', BR: 'EURONEXT', MI: 'MIL', MC: 'BME', HE: 'OMXHEX', ST: 'OMXSTO', OL: 'OSL', L: 'LSE', KS: 'KRX', T: 'TSE' };
+const VENUE: Record<string, string> = { DE: 'XETR', PA: 'EURONEXT', AS: 'EURONEXT', BR: 'EURONEXT', MI: 'MIL', MC: 'BME', HE: 'OMXHEX', ST: 'OMXSTO', OL: 'OSL', L: 'LSE', KS: 'KRX', T: 'TSE', HK: 'HKEX', SZ: 'SZSE', SS: 'SSE', SW: 'SIX', CO: 'OMXCOP', TO: 'TSX', WA: 'GPW', AX: 'ASX', VI: 'VIE' };
 /** Nur für Börsen, deren Schreibweise geprüft ist. Sonst null und damit kein Link. */
 export function tradingview(symbol: string, exchange?: string | null): string | null {
   const [, base, end] = /^(.*?)(?:\.([A-Z]+))?$/.exec(symbol)!;
   if (!end) { const x = /^Nasdaq/.test(exchange ?? '') ? 'NASDAQ' : exchange === 'NYSE' ? 'NYSE' : null; return x && `${x}:${base.replace('-', '.')}`; }
   if (!VENUE[end]) return null;
-  return `${VENUE[end]}:${end === 'L' && base.length === 2 ? base + '.' : base.replace('-', '_')}`;
+  return `${VENUE[end]}:${end === 'L' && base.length === 2 ? base + '.' : end === 'HK' ? base.replace(/^0+/, '') : base.replace('-', '_')}`;
+}
+
+/** Stammdaten eines Listenmitglieds. Die Einteilung einer Themenliste ist genauer als die Branche im Index. */
+function valueOf(raw: Raw, m: Member): Value {
+  const q = raw.quotes[m.symbol], theme = raw.lists.find(l => !l.top && l.members.some(x => x.symbol === m.symbol)), tm = theme?.members.find(x => x.symbol === m.symbol);
+  const [sec, clu] = classify(m), sector = sec === 'pharma_healthcare' ? sec : theme?.sector ?? sec, cur = q?.currency ?? null;
+  return { name: tm?.name ?? m.name, isin: null, type: 'stock', sector, cluster: tm?.cluster ?? theme?.cluster ?? raw.clusters[m.symbol] ?? clu, data_symbol: m.symbol, currency: cur, leverage: 1, tradingview_symbol: tradingview(m.symbol, q?.exchange), tr_confirmed: false, ...(cur === 'USD' ? { us: true } : {}) };
+}
+/** Alle durchsuchten Werte einmal, damit neue Ideen sie sofort beim Namen finden. */
+export const directory = (raw: Raw): Value[] => [...new Map(raw.lists.flatMap(l => l.members.map(m => [m.symbol, valueOf(raw, m)] as const))).values()].filter(v => v.currency);
+
+/** Treffer der weltweiten Suche, wie fetch/lookup.py sie liefert. */
+export interface Found { symbol: string; name: string; exchange: string; currency: string; type: 'stock' | 'etf'; sector: string; industry: string }
+const LEVERED = /\b\d+(\.\d+)?x\b|leverag|\bultra(pro|short)?\b|inverse|\bbear\b|\bshort\b(?![- ](term|duration|maturity))/i;
+export function fromFound(f: Found, isin: string | null): Value {
+  const [sector, cluster] = classify({ symbol: f.symbol, name: f.name, industry: f.sector, sub: f.industry });
+  return { name: f.name, isin, type: f.type, sector, cluster, data_symbol: f.symbol, currency: f.currency, leverage: f.type === 'etf' && LEVERED.test(f.name) ? 2 : 1, tradingview_symbol: tradingview(f.symbol, f.exchange), tr_confirmed: false, ...(f.currency === 'USD' ? { us: true } : {}) };
 }
 
 export function scan(raw: Raw, r: Rules, today: string): Scan {
@@ -44,11 +61,7 @@ export function scan(raw: Raw, r: Rules, today: string): Scan {
     const index = raw.quotes[l.benchmark], idx = index && !index.error && !index.problem ? get(l.benchmark) : [];
     const all = l.members.map((m): Hit => {
       const q = raw.quotes[m.symbol], b = get(m.symbol), last = b[b.length - 1];
-      // Die Einteilung einer Themenliste ist genauer als die Branche im Index
-      const theme = themes.find(t => t.members.some(x => x.symbol === m.symbol)), tm = theme?.members.find(x => x.symbol === m.symbol);
-      const [sec, clu] = classify(m), sector = sec === 'pharma_healthcare' ? sec : theme?.sector ?? sec, cluster = tm?.cluster ?? theme?.cluster ?? raw.clusters[m.symbol] ?? clu;
-      const cur = q?.currency ?? null;
-      const value: Value = { name: tm?.name ?? m.name, isin: null, type: 'stock', sector, cluster, data_symbol: m.symbol, currency: cur, leverage: 1, tradingview_symbol: tradingview(m.symbol, q?.exchange), tr_confirmed: false, ...(cur === 'USD' ? { us: true } : {}) };
+      const value = valueOf(raw, m), sector = value.sector, cur = value.currency;
       const also = raw.lists.filter(x => x.id !== l.id && x.members.some(y => y.symbol === m.symbol)).map(x => x.name);
       const trouble = !q || q.error ? 'Kein Abruf möglich.' : q.problem ?? (!last ? 'Keine Kursdaten.' : weekdaysBetween(last.date, today) > r.data.max_stale_weekdays ? 'Kurse sind veraltet.' : null);
       if (trouble) return { value, state: 'Prüfen', reason: trouble, rs: null, high: null, also };

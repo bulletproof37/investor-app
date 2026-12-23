@@ -6,12 +6,14 @@ import './style.css';
 import rulesText from '../config/rules.yaml?raw';
 import { drawChart, lineButtons, LINES, type LineKey } from './chart';
 import * as demo from './demo';
-import { parseRules } from './engine/config';
+import { parseRules, validIsin } from './engine/config';
 import { evaluate, pct } from './engine/evaluate';
 import { trendGate } from './engine/gate';
+import { ideaState, readIdeas, type IdeaState } from './engine/ideas';
 import { readLedger, type Entry } from './engine/ledger';
 import { findHit, search, searchClose, searchOpen, searchPaint, searchPick } from './search';
-import { append, approve, closeSettings, live, load, observe, refreshBar, watchlist, watchlistClick, watchlistPaint, watchlistStart } from './watchlist';
+import { foundValues, hitList, I, ideaEntry, ideaReset, ideasPage, localHits, markText } from './ideas';
+import { append, approve, closeSettings, followPrices, live, load, loadNames, lookup, observe, refreshBar, watchlist, watchlistClick, watchlistPaint, watchlistStart } from './watchlist';
 import { stopTouched, takeProfitReasons } from './engine/positions';
 import { assets, clusters, crash, depotValue, giveBack, openRisk } from './engine/risk';
 import { weekdaysBetween } from './engine/time';
@@ -70,6 +72,13 @@ function persist(work: () => Promise<void>, ok: string) {
   work().then(() => { S.msg = ok; }, e => { S.msg = 'Nicht gespeichert. ' + (e instanceof Error ? e.message : String(e)); }).finally(() => { S.busy = false; render(); S.msg = ''; });
 }
 
+/** Alle Ideen mit ihren zwei getrennten Ergebnissen. Die fehlende Freigabe ist keine Sperre, sondern ein offener Schritt. */
+const ideaStates = (): IdeaState[] => readIdeas(w.ledger).map(i => {
+  const v = w.values.find(x => x.name === i.name), c = w.candidates.find(x => x.name === i.name), bars = v ? w.history[i.name] ?? [] : [], euro = i.currency === 'EUR';
+  const locks = c && bars.length ? check(c.name, c.entry, c.stop, rules.risk.per_trade).checks.filter(k => k.blocking && k.status === 'FAIL' && !(k.id === 'universe' && !v!.tr_confirmed)).map(k => `${k.title}: ${k.result}`) : [];
+  return ideaState(i, { bars, markBars: !bars.length ? [] : euro ? w.euroBars(i.name) : v!.currency === i.currency ? bars : [], price: (w.prices[i.name] ?? NaN) * (euro || !v ? 1 : w.rate(i.name)), splits: v ? w.splits(i.name) : [], versus: bars.length ? w.versus(i.name) : { bars: [], index: [] }, value: v, today: w.today, locks }, rules);
+});
+
 type Task = { name: string; text: string; go: string };
 function tasks() {
   const b = w.book, must: Task[] = [], can: Task[] = [];
@@ -87,6 +96,10 @@ function tasks() {
     // Fehlt nur die Freigabe, bleibt das Signal sichtbar
     const only = bad.length === 1 && bad[0] === 'universe' && !w.values.find(v => v.name === c.name)!.tr_confirmed;
     if (!bad.length || only) can.push({ name: c.name, text: `Chartsignal: ${LABEL[c.setup]}${only ? '. Noch nicht zum Handel freigegeben' : ''}`, go: 'pruefen' });
+  });
+  ideaStates().filter(s => s.ready).forEach(s => {
+    const text = `Idee von ${s.idea.source}: Marke erreicht, keine Sperre`, x = can.find(t => t.name === s.idea.name && t.go === 'pruefen');
+    if (x) x.text += `. ${text}`; else can.push({ name: s.idea.name, text, go: 'pruefen' });
   });
   const cash = w.ledger.filter(e => e.type === 'deposit' || e.type === 'cash_adjust').map(e => e.date).sort().pop();
   if (w.real && cash && Date.parse(w.today) - Date.parse(cash) > 31 * 864e5) can.push({ name: 'Cash', text: 'Seit über einem Monat nicht abgeglichen.', go: 'buchungen' });
@@ -150,8 +163,9 @@ function examine() {
   const r = check(c.name, entry, stop, f.risk), b = w.book, z = r.size;
   const reserved = b.planned.reduce((a, p) => a + p.qty * p.limit + rules.fees.per_order, 0), cashAfter = b.cash - reserved - z.cost - rules.fees.per_order;
   const list = (block: boolean) => r.checks.filter(k => k.blocking === block).map(k => `<div class="chk"><b class="${k.status}">${k.status}</b><div><p><b>${esc(k.title)}:</b> ${esc(k.result)}</p><p class="why">${esc(k.why)}</p></div></div>`).join('');
+  const tips = ideaStates().filter(s => s.idea.name === c.name && !s.idea.ended && s.state !== 'abgelaufen').map(s => `<p style="margin:-8px 0 16px"><b>Deine Idee von ${esc(s.idea.source)}:</b> interessant, wenn der Kurs ${markText(s.idea, s.mark)}. ${s.hit ? `Marke erreicht am ${s.hit.split('-').reverse().join('.')}.` : 'Marke noch nicht erreicht.'}</p>`).join('');
   return `<h2>${esc(c.name)}: ${r.blocked ? 'gesperrt' : 'keine Sperre, du entscheidest'}</h2>
-<div class="form"><label>Kandidat<select id="cand">${w.candidates.map(x => `<option${x.name === c.name ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label><label>Einstieg in €<input id="entry" inputmode="decimal" autocomplete="off" value="${esc(f.entry)}"></label><label>Stopp in €<input id="stop" inputmode="decimal" autocomplete="off" value="${esc(f.stop)}"></label><label>Risiko<select id="risk">${[0.005, 0.0075, 0.01, 0.0125, 0.015].map(x => `<option value="${x}"${x === f.risk ? ' selected' : ''}>${de(x * 100)} %</option>`).join('')}</select></label></div>
+${tips}<div class="form"><label>Kandidat<select id="cand">${w.candidates.map(x => `<option${x.name === c.name ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label><label>Einstieg in €<input id="entry" inputmode="decimal" autocomplete="off" value="${esc(f.entry)}"></label><label>Stopp in €<input id="stop" inputmode="decimal" autocomplete="off" value="${esc(f.stop)}"></label><label>Risiko<select id="risk">${[0.005, 0.0075, 0.01, 0.0125, 0.015].map(x => `<option value="${x}"${x === f.risk ? ' selected' : ''}>${de(x * 100)} %</option>`).join('')}</select></label></div>
 ${w.real ? `<p class="mut">Vorschlag: Einstieg zum letzten bekannten Kurs, Stopp am letzten Zwischentief. Trage vor der Entscheidung den aktuellen Kurs aus Trade Republic ein.${v.currency !== 'EUR' ? ` Der Chart läuft in ${esc(v.currency ?? '')}. Ändert sich der Wechselkurs, verschiebt sich dein Euro-Stopp gegenüber dem Chart.` : ''}</p>${v.tr_confirmed ? '' : `<div class="box" style="margin-bottom:20px"><b>Noch nicht zum Handel freigegeben</b><p>${v.isin ? `Suche in Trade Republic nach der ISIN ${esc(v.isin)}. Ist der Wert dort kaufbar, gib ihn hier frei.` : `Suche ${esc(v.name)} in Trade Republic. Ist der Wert dort kaufbar, trage die ISIN von dort ein.`}</p>${v.isin ? '' : '<label style="max-width:320px">ISIN<input id="isin" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12"></label>'}<div class="acts"><button data-a="approve"${S.busy ? ' disabled' : ''}>Ist kaufbar, freigeben</button></div></div>`}` : ''}
 <div class="split"><section>${w.history[c.name].length ? '' : '<p>Noch keine Kursdaten.</p>'}<div id="chart" style="height:460px" role="img" aria-label="Kerzenchart mit Einstieg, Stopp und Hilfslinien"></div>${w.real ? '' : '<p class="mut">Simulierter Verlauf</p>'}
 <div class="lns" role="group" aria-label="Linien im Chart">${lineButtons(S.lines)}</div>
@@ -168,9 +182,11 @@ Limit-Order: ${z.qty} Stück zu ${eur(entry)}
 Danach Stop-Order: ${z.qty} Stück bei ${eur(stop)}${v.us ? '\nErst nach US-Börsenöffnung' : ''}</pre><div class="acts"><button data-a="copy">Notiz kopieren</button><button data-a="qty">Wieder verbergen</button></div>` : '<p class="mut">Die Stückzahl ist verborgen, weil sich daraus der Depotwert errechnen lässt.</p><button data-a="qty">Stückzahl zeigen</button>'}`}</section></div>`;
 }
 
-const VIEWS = { heute: 'Heute', suche: 'Suche', watchlist: 'Watchlist', pruefen: 'Prüfen', buchungen: 'Buchungen' } as const;
+const VIEWS = { heute: 'Heute', suche: 'Suche', ideen: 'Ideen', watchlist: 'Watchlist', pruefen: 'Prüfen', buchungen: 'Buchungen' } as const;
 const view = (): keyof typeof VIEWS => { const h = location.hash.slice(1); return Object.keys(VIEWS).includes(h) ? h as keyof typeof VIEWS : 'heute'; };
 const paint = () => { const box = document.getElementById('chart'); if (!box) return; const n = candidate().name, f = w.rate(n); if (w.history[n].length) drawChart(box, w.history[n], num(S.form.entry) * f, num(S.form.stop) * f, S.lines); };
+/** Zeichnet nur die Trefferliste neu, damit die Eingabe ungestört bleibt. */
+const hits = () => { const box = document.getElementById('i-hits'); if (box) box.innerHTML = hitList(w, live().names); };
 function render() {
   const v = view();
   $('nav').innerHTML = Object.entries(VIEWS).map(([k, n]) => `<a href="#${k}"${k === v ? ' aria-current="page"' : ''}>${n}</a>`).join('');
@@ -187,11 +203,38 @@ function render() {
     return;
   }
   try {
-    if (v === 'suche') { $('app').innerHTML = search(l.scan, l.data!.values, refreshBar(), S.busy, l.scanning); searchPaint(l.scan, S.lines); return; }
+    if (v === 'suche') { $('app').innerHTML = search(l.scan, l.data!.values, refreshBar(), S.busy, l.scanning, new Set(readIdeas(l.data!.ledger).filter(i => !i.ended && i.until >= berlin()).map(i => l.data!.values.find(v => v.name === i.name)?.data_symbol ?? null))); searchPaint(l.scan, S.lines); return; }
     const real = w?.real; w = world();
     if (real !== w.real || !S.form.name) choose('');
-    if (v === 'heute') { const t = tasks(); hero(t); $('app').innerHTML = today(t); } else if (v === 'pruefen') { $('app').innerHTML = examine(); paint(); } else $('app').innerHTML = bookings(w, rules, S.amounts, S.busy);
+    if (v === 'heute') { const t = tasks(); hero(t); $('app').innerHTML = today(t); } else if (v === 'pruefen') { $('app').innerHTML = examine(); paint(); } else if (v === 'ideen') { void loadNames(); $('app').innerHTML = ideasPage(w, ideaStates(), rules, S.busy); hits(); } else $('app').innerHTML = bookings(w, rules, S.amounts, S.busy);
   } catch (e) { $('hero').innerHTML = ''; $('app').innerHTML = `<h2>Anzeige nicht möglich</h2><p role="alert">${esc(e instanceof Error ? e.message : String(e))}</p>`; }
+}
+
+function ideaClick(b: HTMLElement) {
+  const get = (id: string) => (document.getElementById(id) as HTMLInputElement | null)?.value ?? '';
+  switch (b.dataset.a) {
+    case 'i-reset': ideaReset(); break;
+    case 'i-pick': I.sel = (b.dataset.from === 'found' ? I.found! : localHits(I.q, w, live().names))[Number(b.dataset.id)]; break;
+    case 'i-end': void commit([{ type: 'idea_end', ref: b.dataset.id! }], 'Idee entfernt.'); return;
+    case 'i-lookup': {
+      const q = I.q.trim(), isin = validIsin(q.toUpperCase()) ? q.toUpperCase() : null;
+      I.searching = true; I.found = null; I.note = ''; hits();
+      lookup(q).then(l => { I.found = l.length ? foundValues(l, isin) : null; I.note = l.length ? '' : 'Weltweit nichts gefunden. Versuche es mit dem vollen Namen oder der ISIN.'; }, e => { I.note = e instanceof Error ? e.message : String(e); }).finally(() => { I.searching = false; hits(); });
+      return;
+    }
+    case 'i-save': {
+      let v = I.sel!, entry: Record<string, unknown>;
+      const same = w.values.find(x => x.data_symbol === v.data_symbol);
+      // Gleicher Name an anderer Börse: Kürzel anhängen, damit beides unterscheidbar bleibt
+      if (!same) v = { ...v, cluster: get('i-cluster') || v.cluster, name: w.values.some(x => x.name === v.name) ? `${v.name} (${v.data_symbol})` : v.name };
+      try { entry = ideaEntry(get, (same ?? v).name, w.today); } catch (e) { $('msg').textContent = e instanceof Error ? e.message : String(e); return; }
+      if (same || !w.real) { void commit([entry], 'Idee gespeichert.', ideaReset); return; }
+      if (S.busy) return;
+      persist(async () => { await observe(v); await append([{ id: crypto.randomUUID(), date: w.today, ...entry } as Entry], rules); ideaReset(); void followPrices(v.data_symbol!); }, 'Idee gespeichert. Die Kurse kommen in ein bis zwei Minuten.');
+      return;
+    }
+  }
+  render();
 }
 
 document.addEventListener('click', ev => {
@@ -211,6 +254,7 @@ document.addEventListener('click', ev => {
     if (v) persist(() => observe(v), `${v.name} steht jetzt auf der Watchlist.`);
     return;
   }
+  if (b.dataset.a!.startsWith('i-')) { ideaClick(b); return; }
   const c = w && candidate();
   switch (b.dataset.a) {
     case 'sim': S.sim.cluster = b.dataset.c!; if (!S.sim.drop) S.sim.drop = 15; $<HTMLInputElement>('sim').value = String(-S.sim.drop); simulate(); return;
@@ -241,6 +285,7 @@ document.addEventListener('click', ev => {
 document.addEventListener('input', ev => {
   const t = ev.target as HTMLInputElement;
   if (t.id === 'sim') { S.sim.drop = -Number(t.value); simulate(); return; }
+  if (t.id === 'i-q') { I.q = t.value; I.found = null; I.note = ''; hits(); return; }
   if (t.id === 'ack') S.ack = t.checked;
   else if (t.id === 'cand') choose(t.value);
   else if (t.id === 'risk') { S.form.risk = Number(t.value); S.ack = false; }
@@ -252,8 +297,8 @@ document.addEventListener('input', ev => {
   el?.focus();
   if (el && at !== null) el.setSelectionRange(at, at);
 });
-addEventListener('hashchange', () => { S.showQty = S.amounts = false; closeSettings(); searchClose(); render(); scrollTo(0, 0); S.msg = ''; });
+addEventListener('hashchange', () => { S.showQty = S.amounts = false; closeSettings(); searchClose(); ideaReset(); render(); scrollTo(0, 0); S.msg = ''; });
 /** Neue Kurse einblenden, aber niemandem mitten in der Eingabe das Formular wegnehmen. */
-function update() { if (view() === 'heute' || view() === 'suche' || view() === 'watchlist' || !document.getElementById('app')!.querySelector('input')) render(); }
+function update() { if (view() === 'heute' || view() === 'suche' || view() === 'watchlist' || (view() === 'ideen' && !I.sel && !I.q) || !document.getElementById('app')!.querySelector('input')) render(); }
 watchlistStart(update);
 render();

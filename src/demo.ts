@@ -80,4 +80,9 @@ export const LEDGER: Entry[] = [
   { id: 'p3', date: D(412), type: 'plan', trade: 't3', name: 'Beispiel Pharma ETF', cluster: 'Pharma', setup: 'sector_etf', qty: 40, limit: 14.2, stop: 13.4 },
   { id: 'b3', date: D(412), type: 'buy', trade: 't3', qty: 40, price: 14.2, fee: 1 },
   { id: 'c3', date: D(412), type: 'stop_confirmed', trade: 't3' },
+  { id: 'i1', date: D(310), type: 'idea', name: 'Beispiel Cyber AG', source: 'Analyst A, Podcast', dir: 'up', mark: 72, currency: 'EUR', until: D(400) },
+  { id: 'i2', date: D(340), type: 'idea', name: 'Beispiel Rüstung AG', source: 'Analyst B, Börsenbrief', dir: 'down', mark: 100, currency: 'EUR', until: D(425) },
+  { id: 'i3', date: D(415), type: 'idea', name: 'Beispiel Robotik AG', source: 'Analyst A, Podcast', dir: 'up', mark: 63.5, currency: 'EUR', until: '2027-03-10', text: 'Neue Großaufträge.' },
+  { id: 'i4', date: D(410), type: 'idea', name: 'Beispiel Rüstung AG', source: 'Analyst B, Börsenbrief', dir: 'down', mark: 90, currency: 'EUR', until: '2027-03-03', text: 'Dann günstig bewertet.' },
+  { id: 'i5', date: D(420), type: 'idea', name: 'Beispiel Chip Inc.', source: 'Analyst A, Podcast', dir: 'up', mark: 195, currency: 'EUR', until: '2027-03-17', text: 'Ausbruch auf neues Hoch.' },
 ];

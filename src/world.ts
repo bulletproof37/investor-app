@@ -18,6 +18,8 @@ export interface World {
   /** Fremdwährung je Euro, heute */ rate: (name: string) => number;
   /** Kerzen in Euro, mit dem Wechselkurs des jeweiligen Tages */ euroBars: (name: string) => Bar[];
   rs: (name: string) => number; high: (name: string) => number;
+  /** Wert und Vergleichsindex in gleicher Währung */ versus: (name: string) => { bars: Bar[]; index: Bar[] };
+  splits: (name: string) => [string, number][];
   dataAt: string;
 }
 
@@ -27,7 +29,7 @@ export function demoWorld(ledger: Entry[], r: Rules): World {
   return {
     real: false, today: demo.TODAY, ledger, book: readLedger(ledger, r), values: demo.UNIVERSE, candidates: demo.CANDIDATES.map(c => ({ ...c, trouble: null })),
     history: demo.HISTORY, prices: demo.PRICES, rate: () => 1, euroBars: n => demo.HISTORY[n],
-    rs: n => relativeStrength(demo.HISTORY[n], demo.INDEX, 126), high: n => distanceToHigh(demo.HISTORY[n]), dataAt: demo.TODAY,
+    rs: n => relativeStrength(demo.HISTORY[n], demo.INDEX, 126), high: n => distanceToHigh(demo.HISTORY[n]), versus: n => ({ bars: demo.HISTORY[n] ?? [], index: demo.INDEX }), splits: () => [], dataAt: demo.TODAY,
   };
 }
 
@@ -40,7 +42,7 @@ export function lastLow(b: Bar[], r: Rules): number {
 export function realWorld(d: Data, r: Rules, today: string): World {
   const by = new Map(d.values.map(v => [v.name, v]));
   const quote = (n: string) => d.quotes[by.get(n)?.data_symbol ?? ''] as Quote | undefined;
-  const fxQuote = (n: string) => { const c = by.get(n)?.currency; return c === 'EUR' ? null : d.quotes[d.fx[c ?? ''] ?? '']; };
+  const fxQuote = (n: string) => { const c = by.get(n)?.currency; return c === 'EUR' ? null : d.quotes[d.fx[c ?? ''] ?? `EUR${c}=X`]; };
   const now = (q: Quote | undefined) => (q ? q.live?.price ?? q.bars[q.bars.length - 1]?.close ?? NaN : NaN);
   const rate = (n: string) => { const q = fxQuote(n); return q === null ? 1 : now(q); };
   const history = Object.fromEntries(d.values.map(v => [v.name, quote(v.name)?.bars ?? []]));
@@ -51,10 +53,16 @@ export function realWorld(d: Data, r: Rules, today: string): World {
     const trouble = !q ? 'Noch keine Kursdaten.' : q.error ? 'Der letzte Abruf ist fehlgeschlagen.' : q.problem ?? (Number.isFinite(f) ? null : 'Der Wechselkurs fehlt.');
     return { name: v.name, setup, entry: round(prices[v.name] ?? NaN), stop: round(lastLow(b, r) / f), earnings: q?.earnings ?? null, trouble };
   });
+  const euroBars = (n: string) => { const q = fxQuote(n); return q === null ? history[n] : toEuro(history[n], q?.bars ?? []); };
+  // Ohne eigenen Index der Währung wird in Euro mit dem Weltindex verglichen
+  const versus = (n: string) => {
+    const usable = (s?: string) => { const q = d.quotes[s ?? '']; return q && !q.problem && q.bars.length ? q.bars : null; }, own = usable(d.bench[by.get(n)?.currency ?? '']);
+    return own ? { bars: history[n], index: own } : { bars: euroBars(n), index: usable(d.bench.EUR) ?? [] };
+  };
   return {
     real: true, today, ledger: d.ledger, book: readLedger(d.ledger, r), values: d.values, candidates, history, prices, rate,
-    euroBars: n => { const q = fxQuote(n); return q === null ? history[n] : toEuro(history[n], q?.bars ?? []); },
-    rs: n => { const i = d.quotes[d.bench[by.get(n)?.currency ?? '']]; return i?.bars.length && !i.problem && history[n].length ? relativeStrength(history[n], i.bars, 126) : NaN; },
+    euroBars, versus, splits: n => quote(n)?.splits ?? [],
+    rs: n => { const x = versus(n); return x.index.length && x.bars.length ? relativeStrength(x.bars, x.index, 126) : NaN; },
     high: n => (history[n].length ? distanceToHigh(history[n]) : NaN),
     dataAt: d.status.finishedAt,
   };

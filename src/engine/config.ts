@@ -9,6 +9,7 @@ const NUMBERS: Record<string, string[]> = {
   trend: ['min_history', 'slope_days', 'swing_days', 'higher_low_max_age', 'breakout_days', 'breakout_volume'],
   cluster: ['warn', 'high', 'shock', 'correlation_days', 'correlation_warn'],
   take_profit: ['days_without_high', 'rejection_days', 'rejections', 'rejection_near', 'rejection_close', 'ema_flat_days', 'ema_flat'],
+  ideas: ['expire_days', 'watch_days', 'near', 'min_sample'],
   data: ['max_stale_weekdays', 'earnings_warn_days'],
 };
 
@@ -48,7 +49,7 @@ export function addValue(text: string, v: Value): string {
   if (all.some(x => x.data_symbol === v.data_symbol)) return text;
   if (all.some(x => x.name === v.name)) throw new Error(`${v.name} gibt es in der Watchlist schon mit einem anderen Kürzel`);
   const q = (x: string | null) => JSON.stringify(x);
-  const out = `${text.trimEnd()}\n  - { name: ${q(v.name)}, isin: null, type: ${v.type}, sector: ${q(v.sector)}, cluster: ${q(v.cluster)}, data_symbol: ${q(v.data_symbol)}, currency: ${q(v.currency)}, leverage: 1, tradingview_symbol: ${q(v.tradingview_symbol)}, tr_confirmed: false${v.us ? ', us: true' : ''} }\n`;
+  const out = `${text.trimEnd()}\n  - { name: ${q(v.name)}, isin: ${v.isin && validIsin(v.isin) ? v.isin : null}, type: ${v.type}, sector: ${q(v.sector)}, cluster: ${q(v.cluster)}, data_symbol: ${q(v.data_symbol)}, currency: ${q(v.currency)}, leverage: ${v.leverage}, tradingview_symbol: ${q(v.tradingview_symbol)}, tr_confirmed: false${v.us ? ', us: true' : ''} }\n`;
   if (parseUniverse(out).length !== all.length + 1) throw new Error('Der Wert konnte nicht eingetragen werden');
   return out;
 }
