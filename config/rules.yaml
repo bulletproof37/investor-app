@@ -40,6 +40,8 @@ ideas:
   watch_days: 30           # Handelstage nach Erreichen der Marke, in denen sich die Idee noch meldet
   near: 0.05               # höchstens so weit darf der Kurs dann von der Marke weg sein
   min_sample: 20           # darunter ist eine Auswertung nicht aussagekräftig
+journal:
+  min_sample: 20           # darunter ist die Auswertung der Trades nicht aussagekräftig
 explain:
   data: Mit alten oder lückenhaften Kursen ist jede Prüfung wertlos.
   universe: Du handelst nur, was du kennst und selbst freigegeben hast.

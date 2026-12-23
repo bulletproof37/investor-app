@@ -13,13 +13,13 @@ export const num = (v: string) => (/^\d+([.,]\d+)?$/.test(v.trim()) ? Number(v.t
 const field = (id: string, label: string, value = '', type = 'text') => `<label>${label}<input id="${esc(id)}" autocomplete="off" ${type === 'date' ? 'type="date"' : 'inputmode="decimal"'} value="${esc(value)}"></label>`;
 const fold = (title: string, body: string) => `<details><summary>${title}</summary>${body}</details>`;
 
-function label(e: Entry, names: Map<string, string>): string {
+export function label(e: Entry, names: Map<string, string>): string {
   const n = 'trade' in e ? names.get(e.trade) ?? '' : '';
   switch (e.type) {
     case 'deposit': return `Einzahlung ${eur(e.amount)}`;
     case 'cash_adjust': return `Cash-Abgleich ${eur(e.amount)}`;
     case 'holding': return `Bestand ${n}, ${de(e.qty)} Stück zu ${eur(e.price)}`;
-    case 'plan': return `Geplant: ${n}, ${de(e.qty)} Stück zu ${eur(e.limit)}`;
+    case 'plan': return `Geplant: ${n}, ${de(e.qty)} Stück zu ${eur(e.limit)}, Stopp ${eur(e.stop)}`;
     case 'plan_cancel': return `Plan gestrichen: ${n}`;
     case 'buy': return `Kauf ${n}, ${de(e.qty)} Stück zu ${eur(e.price)}`;
     case 'sell': return `Verkauf ${n}, ${de(e.qty)} Stück zu ${eur(e.price)}`;

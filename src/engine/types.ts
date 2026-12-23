@@ -18,6 +18,7 @@ export interface Rules {
   cluster: { warn: number; high: number; shock: number; correlation_days: number; correlation_warn: number };
   take_profit: { days_without_high: number; rejection_days: number; rejections: number; rejection_near: number; rejection_close: number; ema_flat_days: number; ema_flat: number };
   ideas: { expire_days: number; watch_days: number; near: number; min_sample: number };
+  journal: { min_sample: number };
   data: { max_stale_weekdays: number; earnings_warn_days: number };
   explain: Record<string, string>;
 }

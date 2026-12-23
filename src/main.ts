@@ -17,6 +17,7 @@ import { append, approve, closeSettings, followPrices, live, load, loadNames, lo
 import { stopTouched, takeProfitReasons } from './engine/positions';
 import { assets, clusters, crash, depotValue, giveBack, openRisk } from './engine/risk';
 import { weekdaysBetween } from './engine/time';
+import { download, exportFile, J, journalPage, journalReset } from './journal';
 import { book as booking, bookings, num } from './bookings';
 import { demoWorld, native, realWorld, type World } from './world';
 
@@ -182,7 +183,7 @@ Limit-Order: ${z.qty} Stück zu ${eur(entry)}
 Danach Stop-Order: ${z.qty} Stück bei ${eur(stop)}${v.us ? '\nErst nach US-Börsenöffnung' : ''}</pre><div class="acts"><button data-a="copy">Notiz kopieren</button><button data-a="qty">Wieder verbergen</button></div>` : '<p class="mut">Die Stückzahl ist verborgen, weil sich daraus der Depotwert errechnen lässt.</p><button data-a="qty">Stückzahl zeigen</button>'}`}</section></div>`;
 }
 
-const VIEWS = { heute: 'Heute', suche: 'Suche', ideen: 'Ideen', watchlist: 'Watchlist', pruefen: 'Prüfen', buchungen: 'Buchungen' } as const;
+const VIEWS = { heute: 'Heute', suche: 'Suche', ideen: 'Ideen', watchlist: 'Watchlist', pruefen: 'Prüfen', journal: 'Journal', buchungen: 'Buchungen' } as const;
 const view = (): keyof typeof VIEWS => { const h = location.hash.slice(1); return Object.keys(VIEWS).includes(h) ? h as keyof typeof VIEWS : 'heute'; };
 const paint = () => { const box = document.getElementById('chart'); if (!box) return; const n = candidate().name, f = w.rate(n); if (w.history[n].length) drawChart(box, w.history[n], num(S.form.entry) * f, num(S.form.stop) * f, S.lines); };
 /** Zeichnet nur die Trefferliste neu, damit die Eingabe ungestört bleibt. */
@@ -190,6 +191,8 @@ const hits = () => { const box = document.getElementById('i-hits'); if (box) box
 function render() {
   const v = view();
   $('nav').innerHTML = Object.entries(VIEWS).map(([k, n]) => `<a href="#${k}"${k === v ? ' aria-current="page"' : ''}>${n}</a>`).join('');
+  // Auf schmalen Bildschirmen den aktiven Reiter ins Bild holen
+  const tab = $('nav').querySelector<HTMLElement>('[aria-current]')!; $('nav').scrollLeft = tab.offsetLeft - $('nav').offsetLeft - ($('nav').clientWidth - tab.offsetWidth) / 2;
   $('msg').textContent = S.msg;
   const l = live();
   $('mode').textContent = l.data ? 'Echte Daten' : l.connected ? 'Verbinde …' : v === 'watchlist' ? 'Nicht verbunden' : 'Demomodus mit fiktiven Werten und simulierten Kursen';
@@ -206,7 +209,7 @@ function render() {
     if (v === 'suche') { $('app').innerHTML = search(l.scan, l.data!.values, refreshBar(), S.busy, l.scanning, new Set(readIdeas(l.data!.ledger).filter(i => !i.ended && i.until >= berlin()).map(i => l.data!.values.find(v => v.name === i.name)?.data_symbol ?? null))); searchPaint(l.scan, S.lines); return; }
     const real = w?.real; w = world();
     if (real !== w.real || !S.form.name) choose('');
-    if (v === 'heute') { const t = tasks(); hero(t); $('app').innerHTML = today(t); } else if (v === 'pruefen') { $('app').innerHTML = examine(); paint(); } else if (v === 'ideen') { void loadNames(); $('app').innerHTML = ideasPage(w, ideaStates(), rules, S.busy); hits(); } else $('app').innerHTML = bookings(w, rules, S.amounts, S.busy);
+    if (v === 'heute') { const t = tasks(); hero(t); $('app').innerHTML = today(t); } else if (v === 'pruefen') { $('app').innerHTML = examine(); paint(); } else if (v === 'ideen') { void loadNames(); $('app').innerHTML = ideasPage(w, ideaStates(), rules, S.busy); hits(); } else if (v === 'journal') $('app').innerHTML = journalPage(w, rules, S.busy); else $('app').innerHTML = bookings(w, rules, S.amounts, S.busy);
   } catch (e) { $('hero').innerHTML = ''; $('app').innerHTML = `<h2>Anzeige nicht möglich</h2><p role="alert">${esc(e instanceof Error ? e.message : String(e))}</p>`; }
 }
 
@@ -255,6 +258,18 @@ document.addEventListener('click', ev => {
     return;
   }
   if (b.dataset.a!.startsWith('i-')) { ideaClick(b); return; }
+  if (b.dataset.a === 'j-export') {
+    try { const f = exportFile(b.dataset.id!, w, rules); download(f); $('msg').textContent = `${f.name} wird heruntergeladen.`; }
+    catch (e) { $('msg').textContent = 'Export nicht möglich. ' + (e instanceof Error ? e.message : String(e)); }
+    return;
+  }
+  if (b.dataset.a === 'j-note') {
+    J.name = $<HTMLSelectElement>('j-name').value;
+    const text = J.text.trim().replace(/\s+/g, ' ');
+    if (!text) { $('msg').textContent = 'Bitte erst eine Notiz schreiben.'; return; }
+    void commit([{ type: 'note', name: J.name, text }], 'Notiz gespeichert.', journalReset);
+    return;
+  }
   const c = w && candidate();
   switch (b.dataset.a) {
     case 'sim': S.sim.cluster = b.dataset.c!; if (!S.sim.drop) S.sim.drop = 15; $<HTMLInputElement>('sim').value = String(-S.sim.drop); simulate(); return;
@@ -286,6 +301,8 @@ document.addEventListener('input', ev => {
   const t = ev.target as HTMLInputElement;
   if (t.id === 'sim') { S.sim.drop = -Number(t.value); simulate(); return; }
   if (t.id === 'i-q') { I.q = t.value; I.found = null; I.note = ''; hits(); return; }
+  if (t.id === 'j-text') { J.text = t.value; return; }
+  if (t.id === 'j-name') { J.name = t.value; return; }
   if (t.id === 'ack') S.ack = t.checked;
   else if (t.id === 'cand') choose(t.value);
   else if (t.id === 'risk') { S.form.risk = Number(t.value); S.ack = false; }
@@ -297,7 +314,7 @@ document.addEventListener('input', ev => {
   el?.focus();
   if (el && at !== null) el.setSelectionRange(at, at);
 });
-addEventListener('hashchange', () => { S.showQty = S.amounts = false; closeSettings(); searchClose(); ideaReset(); render(); scrollTo(0, 0); S.msg = ''; });
+addEventListener('hashchange', () => { S.showQty = S.amounts = false; closeSettings(); searchClose(); ideaReset(); journalReset(); render(); scrollTo(0, 0); S.msg = ''; });
 /** Neue Kurse einblenden, aber niemandem mitten in der Eingabe das Formular wegnehmen. */
 function update() { if (view() === 'heute' || view() === 'suche' || view() === 'watchlist' || (view() === 'ideen' && !I.sel && !I.q) || !document.getElementById('app')!.querySelector('input')) render(); }
 watchlistStart(update);

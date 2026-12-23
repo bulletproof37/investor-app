@@ -3,7 +3,7 @@
 Statische Web-App zur Vorbereitung von Trades: Regeln prüfen, Positionsgröße berechnen, Risiko sehen.
 Kein Broker-Zugang, keine Orderausführung, keine Anlageberatung.
 
-Stand: Regel-Engine und die Seiten „Heute“ und „Prüfen“ im Demomodus. Alle Werte und Kurse der Demo sind erfunden.
+Stand: Regel-Engine und die Seiten Heute, Suche, Ideen, Watchlist, Prüfen, Journal und Buchungen. Alle Werte und Kurse der Demo sind erfunden.
 
     npm install
     npm run dev      # lokal starten

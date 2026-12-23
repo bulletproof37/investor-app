@@ -67,9 +67,24 @@ export const HISTORY: Record<string, Bar[]> = {
 export const PRICES: Record<string, number> = Object.fromEntries(Object.entries(HISTORY).map(([k, b]) => [k, Math.round(b[b.length - 1].close * 100) / 100]));
 
 const D = (i: number) => DATES[i];
+/** Abgeschlossener Trade: Stück zu Kurs, Verkäufe als [Tag, Stück, Kurs] */
+const past = (t: string, day: number, name: string, cluster: string, setup: Setup, qty: number, limit: number, stop: number, sells: [number, number, number][]): Entry[] => [
+  { id: t + 'p', date: D(day), type: 'plan', trade: t, name, cluster, setup, qty, limit, stop },
+  { id: t + 'b', date: D(day), type: 'buy', trade: t, qty, price: limit, fee: 1 },
+  { id: t + 'c', date: D(day), type: 'stop_confirmed', trade: t },
+  ...sells.map(([d, q, price], i): Entry => ({ id: t + 's' + i, date: D(d), type: 'sell', trade: t, qty: q, price, fee: 1 })),
+];
 export const LEDGER: Entry[] = [
   { id: 'd1', date: D(300), type: 'deposit', amount: 4000 },
-  { id: 'd2', date: D(330), type: 'cash_adjust', amount: 5.6 },
+  { id: 'd2', date: D(330), type: 'cash_adjust', amount: -40.4 },
+  ...past('x1', 304, 'Beispiel Robotik AG', 'KI-Thema', 'pullback', 10, 55, 52, [[325, 4, 60], [341, 6, 62]]),
+  ...past('x2', 316, 'Beispiel Chip Inc.', 'KI-Thema', 'breakout', 4, 165, 158, [[322, 4, 158]]),
+  ...past('x3', 335, 'Beispiel Defence ETF', 'Defence', 'sector_etf', 30, 27, 25.8, [[362, 30, 28.1]]),
+  ...past('x4', 345, 'Beispiel Biotech AG', 'Pharma', 'breakout', 12, 46, 43.5, [[358, 12, 45]]),
+  { id: 'r1', date: D(350), type: 'reject', name: 'Beispiel Rüstung AG', text: 'Fällt seit Monaten.' },
+  { id: 'r2', date: D(396), type: 'reject', name: 'Beispiel Chip Inc.', text: 'Quartalszahlen zu nah.' },
+  { id: 'n1', date: D(359), type: 'note', name: 'Beispiel Biotech AG', text: 'Zu früh verkauft, der Stopp hatte noch gehalten.' },
+  { id: 'v1', date: D(398), type: 'violation', name: 'Beispiel Halbleiter AG', text: 'Versuch, den Stopp zu senken. Stopps dürfen nur steigen.' },
   { id: 'p1', date: D(375), type: 'plan', trade: 't1', name: 'Beispiel Halbleiter AG', cluster: 'KI-Thema', setup: 'pullback', qty: 6, limit: 142, stop: 134.5 },
   { id: 'b1', date: D(375), type: 'buy', trade: 't1', qty: 6, price: 142, fee: 1 },
   { id: 's1', date: D(405), type: 'stop', trade: 't1', stop: 139 },
