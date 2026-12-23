@@ -20,7 +20,7 @@ import { weekdaysBetween } from './engine/time';
 import { download, exportFile, J, journalPage, journalReset, percent } from './journal';
 import { judgeFund, passes, sellReasons } from './engine/fundamentals';
 import { M, modeBar, setMode } from './mode';
-import { legendState } from './legend';
+import { legend, legendState } from './legend';
 import { book as booking, bookings, num } from './bookings';
 import { dayChange, demoWorld, depotDay, native, realWorld, type World } from './world';
 
@@ -164,7 +164,7 @@ function today(t: ReturnType<typeof tasks>) {
   // Beschriftungen auseinanderziehen, damit sie sich nicht überdecken
   points.forEach((p, k) => { if (k) p.y = Math.max(p.y, points[k - 1].y + 7); });
   for (let k = points.length - 1, top = 95; k >= 0; k--, top -= 7) points[k].y = Math.min(points[k].y, top);
-  return `${modeBar(w.real && !Object.keys(live().funds).length)}${w.real ? refreshBar() : ''}${t.must.length ? '<h3 style="margin-top:0">Muss</h3>' + t.must.map(row).join('') : ''}
+  return `${modeBar(w.real && !Object.keys(live().funds).length)}${w.real ? refreshBar() : ''}${legend(rules)}${t.must.length ? '<h3 style="margin-top:0">Muss</h3>' + t.must.map(row).join('') : ''}
 ${t.can.length ? `<h3${t.must.length ? '' : ' style="margin-top:0"'}>Kann</h3>` + t.can.map(row).join('') : ''}
 ${t.hidden ? `<p class="mut">${t.hidden} ${t.hidden === 1 ? 'weiteres Chartsignal' : 'weitere Chartsignale'} ohne solide Fundamentaldaten. Zu sehen mit dem Schalter auf „Chart“.</p>` : ''}
 ${M.mode === 'fund' ? (n => `<p>${n} ${n === 1 ? 'Wert' : 'Werte'} deiner <a href="#watchlist" style="color:inherit">Watchlist</a> ${n === 1 ? 'ist' : 'sind'} fundamental solide.</p>`)(w.values.filter(v => w.fund(v.name).grade === 'Solide').length) : ''}
