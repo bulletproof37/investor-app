@@ -1,0 +1,50 @@
+# Startwerte. Alles hier ist änderbar, der Code enthält keine eigenen Grenzwerte.
+schema: 1
+risk:
+  per_trade: 0.01          # Standardrisiko je Trade, Anteil am Depotwert
+  per_trade_min: 0.005
+  per_trade_max: 0.015
+  total_max: 0.045         # Deckel für alle offenen Stop-Risiken zusammen
+  cash_reserve: 0.10
+  position_max: 0.25
+fees:
+  per_order: 1.0
+  warn_round_trip: 0.01    # Kauf + Verkauf im Verhältnis zum Einsatz
+  warn_partial_sale: 0.005
+trend:
+  min_history: 220
+  slope_days: 20           # SMA 50 muss höher sein als vor so vielen Handelstagen
+  swing_days: 3            # Tage links und rechts eines Zwischentiefs
+  higher_low_max_age: 15   # Vorschlag: höheres Tief darf höchstens so alt sein
+  breakout_days: 20
+  breakout_volume: 1.3
+cluster:
+  warn: 0.3333
+  high: 0.5
+  shock: 0.20
+  correlation_days: 60
+  correlation_warn: 0.7
+take_profit:
+  days_without_high: 12
+  rejection_days: 15
+  rejections: 2
+  rejection_near: 0.01
+  rejection_close: 0.02
+  ema_flat_days: 10
+  ema_flat: 0.01
+data:
+  max_stale_weekdays: 3    # darüber gilt ein Kurs als veraltet
+  earnings_warn_days: 7
+explain:
+  data: Mit alten oder lückenhaften Kursen ist jede Prüfung wertlos.
+  universe: Du handelst nur, was du kennst und selbst freigegeben hast.
+  pharma: Eine einzige Studie kann eine Pharma-Aktie über Nacht einbrechen lassen.
+  trend: Billig ist kein Kaufgrund. Erst muss der Kurs wieder Stärke zeigen.
+  stop: Der Ausstieg steht fest, bevor Gefühle mitreden.
+  duplicate: Nachkaufen vergrößert das geplante Risiko.
+  total: Auch wenn alle Stopps auslösen, soll der Verlust begrenzt bleiben.
+  fees: Bei kleinen Positionen frisst die Gebühr den Gewinn auf.
+  cluster: Werte aus einem Thema fallen oft gemeinsam.
+  correlation: Was im Gleichschritt läuft, streut kein Risiko.
+  earnings: Nach Zahlen springt der Kurs oft, auch über den Stopp hinweg.
+  us_hours: Vorher sind die Kursspannen oft größer.

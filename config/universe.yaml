@@ -1,0 +1,41 @@
+# Vorschlagsliste. Nichts davon ist handelbar, solange tr_confirmed: false gilt.
+# null heißt: noch nicht geprüft. Bitte nicht raten, sondern beim Anbieter nachschlagen.
+schema: 1
+values:
+  - { name: "VanEck Semiconductor UCITS ETF", isin: null, type: etf, sector: ki_semiconductors, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "iShares MSCI Global Semiconductors UCITS ETF", isin: null, type: etf, sector: ki_semiconductors, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "iShares Automation & Robotics UCITS ETF", isin: IE00BYZK4552, type: etf, sector: robotics_automation, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "L&G ROBO Global Robotics and Automation UCITS ETF", isin: IE00BMW3QX54, type: etf, sector: robotics_automation, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Amundi MSCI Robotics & AI UCITS ETF", isin: LU1861132840, type: etf, sector: robotics_automation, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "VanEck Defense UCITS ETF", isin: IE000YYE6WK5, type: etf, sector: defence, cluster: "Defence", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "WisdomTree Europe Defence UCITS ETF", isin: IE0002Y8CX98, type: etf, sector: defence, cluster: "Defence", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "HANetf Future of Defence UCITS ETF", isin: IE000OJ5TQP4, type: etf, sector: defence, cluster: "Defence", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Vertiv", isin: null, type: stock, sector: datacenter_energy, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Eaton", isin: null, type: stock, sector: datacenter_energy, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Schneider Electric", isin: null, type: stock, sector: datacenter_energy, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "ABB", isin: null, type: stock, sector: datacenter_energy, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Siemens Energy", isin: null, type: stock, sector: datacenter_energy, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "GE Vernova", isin: null, type: stock, sector: datacenter_energy, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Quanta Services", isin: null, type: stock, sector: datacenter_energy, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Constellation Energy", isin: null, type: stock, sector: datacenter_energy, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Vistra", isin: null, type: stock, sector: datacenter_energy, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Equinix", isin: null, type: stock, sector: datacenter_energy, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Digital Realty", isin: null, type: stock, sector: datacenter_energy, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Fanuc", isin: null, type: stock, sector: robotics_automation, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Yaskawa", isin: null, type: stock, sector: robotics_automation, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Keyence", isin: null, type: stock, sector: robotics_automation, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Teradyne", isin: null, type: stock, sector: robotics_automation, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Rockwell Automation", isin: null, type: stock, sector: robotics_automation, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Symbotic", isin: null, type: stock, sector: robotics_automation, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "UBTECH Robotics", isin: null, type: stock, sector: robotics_automation, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Horizon Robotics", isin: null, type: stock, sector: robotics_automation, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "XPeng", isin: null, type: stock, sector: robotics_automation, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Shenzhen Inovance", isin: null, type: stock, sector: robotics_automation, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Estun", isin: null, type: stock, sector: robotics_automation, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Nvidia", isin: null, type: stock, sector: ki_semiconductors, cluster: "KI-Thema", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Alphabet", isin: null, type: stock, sector: big_tech, cluster: "Big Tech", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Amazon", isin: null, type: stock, sector: big_tech, cluster: "Big Tech", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Apple", isin: null, type: stock, sector: big_tech, cluster: "Big Tech", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Meta", isin: null, type: stock, sector: big_tech, cluster: "Big Tech", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Microsoft", isin: null, type: stock, sector: big_tech, cluster: "Big Tech", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }
+  - { name: "Tesla", isin: null, type: stock, sector: big_tech, cluster: "Big Tech", data_symbol: null, currency: null, leverage: 1, tradingview_symbol: null, tr_confirmed: false }

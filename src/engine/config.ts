@@ -1,0 +1,41 @@
+import { load } from 'js-yaml';
+import type { Rules, Value } from './types';
+
+const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
+
+const NUMBERS: Record<string, string[]> = {
+  risk: ['per_trade', 'per_trade_min', 'per_trade_max', 'total_max', 'cash_reserve', 'position_max'],
+  fees: ['per_order', 'warn_round_trip', 'warn_partial_sale'],
+  trend: ['min_history', 'slope_days', 'swing_days', 'higher_low_max_age', 'breakout_days', 'breakout_volume'],
+  cluster: ['warn', 'high', 'shock', 'correlation_days', 'correlation_warn'],
+  take_profit: ['days_without_high', 'rejection_days', 'rejections', 'rejection_near', 'rejection_close', 'ema_flat_days', 'ema_flat'],
+  data: ['max_stale_weekdays', 'earnings_warn_days'],
+};
+
+/** Bricht bei fehlenden oder unsinnigen Werten ab, statt still mit falschen Grenzen zu rechnen. */
+export function parseRules(text: string): Rules {
+  const x = load(text);
+  if (!isObj(x) || x.schema !== 1) throw new Error('rules.yaml: unbekannte Schemaversion');
+  for (const [group, keys] of Object.entries(NUMBERS)) {
+    const g = x[group];
+    if (!isObj(g)) throw new Error(`rules.yaml: Abschnitt ${group} fehlt`);
+    for (const k of keys) if (typeof g[k] !== 'number' || !(g[k] >= 0)) throw new Error(`rules.yaml: ${group}.${k} ist keine gültige Zahl`);
+  }
+  if (!isObj(x.explain)) throw new Error('rules.yaml: Abschnitt explain fehlt');
+  const r = x as unknown as Rules;
+  if (r.risk.per_trade_min > r.risk.per_trade || r.risk.per_trade > r.risk.per_trade_max || r.risk.per_trade_max > r.risk.total_max)
+    throw new Error('rules.yaml: Risikogrenzen widersprechen sich');
+  return r;
+}
+
+export function parseUniverse(text: string): Value[] {
+  const x = load(text);
+  if (!isObj(x) || x.schema !== 1 || !Array.isArray(x.values)) throw new Error('universe.yaml: unbekanntes Format');
+  return x.values.map((v: unknown, i) => {
+    if (!isObj(v) || typeof v.name !== 'string' || !['stock', 'etf'].includes(v.type as string) || typeof v.sector !== 'string'
+      || typeof v.cluster !== 'string' || typeof v.leverage !== 'number' || typeof v.tr_confirmed !== 'boolean')
+      throw new Error(`universe.yaml: Eintrag ${i + 1} ist unvollständig`);
+    if (v.tr_confirmed && (!v.isin || !v.data_symbol || !v.currency)) throw new Error(`universe.yaml: ${v.name} ist bestätigt, aber ISIN, Datensymbol oder Währung fehlt`);
+    return v as unknown as Value;
+  });
+}
