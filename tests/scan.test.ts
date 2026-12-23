@@ -52,7 +52,7 @@ describe('Suche', () => {
   });
   it('macht fremde Texte unschädlich', () => {
     const bad = scan(raw({ lists: [{ ...raw().lists[1], members: [{ symbol: 'D', name: '<img src=x onerror=1>' }] }] }), rules, last);
-    expect(search(bad, [], '', false, false)).not.toContain('<img');
+    expect(search(rules, bad, [], '', false, false)).not.toContain('<img');
   });
 });
 

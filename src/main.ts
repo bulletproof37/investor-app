@@ -18,6 +18,7 @@ import { stopTouched, takeProfitReasons } from './engine/positions';
 import { assets, clusters, depotValue, giveBack, openRisk } from './engine/risk';
 import { weekdaysBetween } from './engine/time';
 import { download, exportFile, J, journalPage, journalReset, percent } from './journal';
+import { legendState } from './legend';
 import { book as booking, bookings, num } from './bookings';
 import { dayChange, demoWorld, depotDay, native, realWorld, type World } from './world';
 
@@ -208,7 +209,7 @@ function render() {
     return;
   }
   try {
-    if (v === 'suche') { $('app').innerHTML = search(l.scan, l.data!.values, refreshBar(), S.busy, l.scanning, new Set(readIdeas(l.data!.ledger).filter(i => !i.ended && i.until >= berlin()).map(i => l.data!.values.find(v => v.name === i.name)?.data_symbol ?? null))); searchPaint(l.scan, S.lines); return; }
+    if (v === 'suche') { $('app').innerHTML = search(rules, l.scan, l.data!.values, refreshBar(), S.busy, l.scanning, new Set(readIdeas(l.data!.ledger).filter(i => !i.ended && i.until >= berlin()).map(i => l.data!.values.find(v => v.name === i.name)?.data_symbol ?? null))); searchPaint(l.scan, S.lines); return; }
     const real = w?.real; w = world();
     if (real !== w.real || !S.form.name) choose('');
     if (v === 'dashboard') { const t = tasks(); hero(t); $('app').innerHTML = today(t); } else if (v === 'pruefen') { $('app').innerHTML = examine(); paint(); } else if (v === 'ideen') { void loadNames(); $('app').innerHTML = ideasPage(w, ideaStates(), rules, S.busy); hits(); } else if (v === 'journal') $('app').innerHTML = journalPage(w, rules, S.busy); else $('app').innerHTML = bookings(w, rules, S.amounts, S.busy);
@@ -298,6 +299,7 @@ document.addEventListener('click', ev => {
   }
   render(); S.msg = '';
 });
+document.addEventListener('toggle', ev => { const d = ev.target as HTMLDetailsElement; if (d.id === 'legend') legendState.open = d.open; }, true);
 document.addEventListener('input', ev => {
   const t = ev.target as HTMLInputElement;
   if (t.id === 'i-q') { I.q = t.value; I.found = null; I.note = ''; hits(); return; }
