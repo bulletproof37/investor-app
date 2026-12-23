@@ -20,7 +20,25 @@ export interface World {
   rs: (name: string) => number; high: (name: string) => number;
   /** Wert und Vergleichsindex in gleicher Währung */ versus: (name: string) => { bars: Bar[]; index: Bar[] };
   splits: (name: string) => [string, number][];
+  /** Letzter Kurs: Zeitpunkt (nur Datum heißt Schlusskurs) und Schluss des Handelstags davor in Euro */ last: (name: string) => { at: string; before: number };
   dataAt: string;
+}
+
+/** Ist der letzte Kurs vom selben Tag wie die letzte Kerze, wird mit dem Tag davor verglichen. */
+export function lastPrice(b: Bar[], live: { time: string } | null): { at: string; before: number } {
+  const end = b[b.length - 1];
+  if (!end) return { at: live?.time ?? '', before: NaN };
+  return live && live.time.slice(0, 10) > end.date ? { at: live.time, before: end.close } : { at: end.date, before: b[b.length - 2]?.close ?? NaN };
+}
+/** Tagesänderung in Euro als Anteil, NaN wenn unbekannt. */
+export const dayChange = (w: World, name: string) => w.prices[name] / w.last(name).before - 1;
+/** Tagesänderung des ganzen Depots einschließlich Cash. Heute Gekauftes zählt erst ab dem Einstieg. NaN, sobald ein Wert fehlt. */
+export function depotDay(w: World): number {
+  let now = w.book.cash, before = now;
+  const add = (name: string, qty: number, from: number) => { now += qty * w.prices[name]; before += qty * from; };
+  w.book.positions.forEach(p => add(p.name, p.qty, p.openedAt === w.today ? p.entry : w.last(p.name).before));
+  w.book.holdings.forEach(h => add(h.name, h.qty, w.last(h.name).before));
+  return now / before - 1;
 }
 
 const round = (x: number) => Math.round(x * 100) / 100;
@@ -29,7 +47,7 @@ export function demoWorld(ledger: Entry[], r: Rules): World {
   return {
     real: false, today: demo.TODAY, ledger, book: readLedger(ledger, r), values: demo.UNIVERSE, candidates: demo.CANDIDATES.map(c => ({ ...c, trouble: null })),
     history: demo.HISTORY, prices: demo.PRICES, rate: () => 1, euroBars: n => demo.HISTORY[n],
-    rs: n => relativeStrength(demo.HISTORY[n], demo.INDEX, 126), high: n => distanceToHigh(demo.HISTORY[n]), versus: n => ({ bars: demo.HISTORY[n] ?? [], index: demo.INDEX }), splits: () => [], dataAt: demo.TODAY,
+    rs: n => relativeStrength(demo.HISTORY[n], demo.INDEX, 126), high: n => distanceToHigh(demo.HISTORY[n]), versus: n => ({ bars: demo.HISTORY[n] ?? [], index: demo.INDEX }), splits: () => [], last: n => lastPrice(demo.HISTORY[n], null), dataAt: demo.TODAY,
   };
 }
 
@@ -64,6 +82,7 @@ export function realWorld(d: Data, r: Rules, today: string): World {
     euroBars, versus, splits: n => quote(n)?.splits ?? [],
     rs: n => { const x = versus(n); return x.index.length && x.bars.length ? relativeStrength(x.bars, x.index, 126) : NaN; },
     high: n => (history[n].length ? distanceToHigh(history[n]) : NaN),
+    last: n => lastPrice(euroBars(n), quote(n)?.live ?? null),
     dataAt: d.status.finishedAt,
   };
 }

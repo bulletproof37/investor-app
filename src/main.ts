@@ -15,11 +15,11 @@ import { findHit, search, searchClose, searchOpen, searchPaint, searchPick } fro
 import { foundValues, hitList, I, ideaEntry, ideaReset, ideasPage, localHits, markText } from './ideas';
 import { append, approve, closeSettings, followPrices, live, load, loadNames, lookup, observe, refreshBar, watchlist, watchlistClick, watchlistPaint, watchlistStart } from './watchlist';
 import { stopTouched, takeProfitReasons } from './engine/positions';
-import { assets, clusters, crash, depotValue, giveBack, openRisk } from './engine/risk';
+import { assets, clusters, depotValue, giveBack, openRisk } from './engine/risk';
 import { weekdaysBetween } from './engine/time';
-import { download, exportFile, J, journalPage, journalReset } from './journal';
+import { download, exportFile, J, journalPage, journalReset, percent } from './journal';
 import { book as booking, bookings, num } from './bookings';
-import { demoWorld, native, realWorld, type World } from './world';
+import { dayChange, demoWorld, depotDay, native, realWorld, type World } from './world';
 
 const rules = parseRules(rulesText);
 const COLORS: Record<string, string> = { 'KI-Thema': '#0a84ff', Cybersecurity: '#e0560a', Pharma: '#249a4f', Defence: '#a855c7', Konsum: '#e0a100', Luftfahrt: '#0e9f9f', 'Big Tech': '#e0609a' };
@@ -28,7 +28,7 @@ const LABEL: Record<string, string> = { pullback: 'Pullback', breakout: 'Breakou
 const S = {
   ledger: [...demo.LEDGER] as Entry[],
   form: { name: '', entry: '', stop: '', risk: rules.risk.per_trade },
-  sim: { drop: 0, cluster: '' }, ack: false, showQty: false, rejecting: false, msg: '', amounts: false, busy: false,
+  ack: false, showQty: false, rejecting: false, msg: '', amounts: false, busy: false,
   lines: { s20: false, s50: true, s200: true, fib: true, zone: true, vol: true } as Record<LineKey, boolean>,
 };
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -116,29 +116,31 @@ function hero(t: ReturnType<typeof tasks>) {
   let rings = th.map(([c, v]) => arc(v / D, COLORS[c] ?? '#8e8e93')).join('') + arc(b.cash / D, '#c7c7cc');
   off = 0; rings += arc(1, '#e8e8ed', 138, 10);
   off = 0; rings += arc(Math.min(1, risk / rules.risk.total_max), '#1d1d1f', 138, 10);
-  const left = (p: { stop: number; name: string }) => Math.max(0, (p.stop / w.prices[p.name] - 1) * 100 + 30) / 0.3;
   const share = (v: number) => (v / D >= rules.cluster.high ? ', hohes Klumpenrisiko' : v / D >= rules.cluster.warn ? ', Klumpenrisiko' : '');
   $('hero').innerHTML = `<div class="hg"><h2>${headline(t)}</h2>
-<div><div class="ring"><svg viewBox="0 0 400 400" role="img" aria-label="Verteilung des Depots nach Themen, innen das genutzte Gesamtrisiko">${rings}</svg><div><span class="m">Depotwert</span><b id="dv"></b><span class="m">${all.length} ${all.length === 1 ? 'Position' : 'Positionen'}</span></div></div>
-<div class="key">${th.map(([c, v]) => `<i style="background:${COLORS[c] ?? '#8e8e93'}"></i><span>${esc(c)}${share(v)}</span><b>${pct(v / D)}</b>`).join('')}<i style="background:#c7c7cc"></i><span>Cash</span><b>${pct(b.cash / D)}</b><i style="background:#1d1d1f"></i><span>Gesamtrisiko, höchstens ${pct(rules.risk.total_max)}</span><b>${pct(risk, 2)}</b></div></div>
-<div><b style="font-size:21px">Was passiert, wenn es über Nacht kracht?</b><div class="chips" role="group" aria-label="Was fällt">${['', ...th.map(x => x[0])].map(c => `<button data-a="sim" data-c="${esc(c)}">${esc(c) || 'Alles fällt'}</button>`).join('')}</div>
-${all.map(p => `<div class="lane"><div><b>${esc(p.name)}</b><span id="lt-${p.id}"></span></div><div class="trk">${p.stop ? `<u style="width:calc(${left(p)}% + 11px)"></u><s style="left:${left(p)}%"></s>` : ''}<em id="ld-${p.id}" style="background:${COLORS[p.cluster] ?? '#8e8e93'}"></em></div></div>`).join('')}
-<label for="sim" class="m">Regler nach links ziehen: Kurssturz bis 30 %.${b.positions.length ? ' Der schwarze Strich ist der Stopp.' : ''}</label><input type="range" id="sim" min="-30" max="0" step="1" value="${-S.sim.drop}"><div id="out" aria-live="polite"></div></div></div>`;
-  simulate();
+<div><div class="ring"><svg viewBox="0 0 400 400" role="img" aria-label="Verteilung des Depots nach Themen, innen das genutzte Gesamtrisiko">${rings}</svg><div><span class="m">Depot, Tag</span><b class="${tone(depotDay(w))}">${change(depotDay(w))}</b><span class="m">${all.length} ${all.length === 1 ? 'Position' : 'Positionen'}</span></div></div>
+<div class="key">${th.map(([c, v]) => `<i style="background:${COLORS[c] ?? '#8e8e93'}"></i><span>${esc(c)}${share(v)}</span><b>${pct(v / D)}</b>`).join('')}<i style="background:#c7c7cc"></i><span>Cash</span><b>${pct(b.cash / D)}</b><i style="background:#1d1d1f"></i><span>Gesamtrisiko, höchstens ${pct(rules.risk.total_max).replace(" ", "&nbsp;")}</span><b>${pct(risk, 2)}</b></div></div>
+<div>${positionTable(D)}</div></div>`;
 }
-function simulate() {
-  const b = w.book, all = assets(b), D = depotValue(b, w.prices), res = crash(all, w.prices, S.sim.drop / 100, S.sim.cluster);
-  const loss = res.reduce((a, x) => a + x.loss, 0), hit = res.filter(x => x.stopped).length;
-  res.forEach((x, i) => {
-    const p = all[i];
-    $('ld-' + x.id).style.left = (30 - x.drop * 100) / 0.3 + '%';
-    $('lt-' + x.id).textContent = !p.stop ? 'langfristig, ohne Stopp' : x.stopped ? 'Stopp gerissen' : `Stopp ${pct(1 - p.stop / w.prices[p.name])} entfernt`;
-  });
-  $('dv').textContent = pct(1 - loss / D);
-  document.querySelectorAll<HTMLElement>('[data-a=sim]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.c === S.sim.cluster)));
-  $('out').innerHTML = S.sim.drop
-    ? `<b>Das Depot verliert ${pct(loss / D)}</b><span class="m">${b.positions.length ? `${hit} von ${b.positions.length} Stopps gerissen. ` : ''}${hit ? 'Bei einer Kurslücke wird erst zum tieferen Kurs verkauft, nicht am Stopp.' : 'Bis hierhin ist es nur ein Buchverlust.'}</span>`
-    : `<b>Noch ist alles ruhig</b><span class="m">${b.positions.length ? `Würden alle Trades genau am Stopp verkauft, verlöre das Depot ${pct(giveBack(b.positions, w.prices) / D)}. ` : ''}${b.holdings.length ? 'Langfristige Werte haben keinen Stopp und fallen voll mit.' : ''}</span>`;
+
+const tone = (x: number) => (Math.abs(x) < 0.0005 || !Number.isFinite(x) ? '' : x > 0 ? 'OK' : 'FAIL');
+const change = (x: number) => (Number.isFinite(x) ? percent(x) : '–');
+/** Verlauf der letzten rund drei Monate in Euro, jede Linie auf ihre eigene Spanne gestreckt. */
+function spark(name: string): string {
+  const c = w.euroBars(name).slice(-63).map(b => b.close), lo = Math.min(...c), hi = Math.max(...c);
+  if (c.length < 2) return '';
+  return `<svg class="spark" viewBox="0 0 90 30" preserveAspectRatio="none" aria-hidden="true"><polyline points="${c.map((x, i) => `${(i / (c.length - 1) * 88 + 1).toFixed(1)},${(28 - (x - lo) / (hi - lo || 1) * 26).toFixed(1)}`).join(' ')}"/></svg>`;
+}
+function positionTable(D: number): string {
+  const TOP = 10, b = w.book, all = [...b.positions, ...b.holdings.map(h => ({ ...h, stop: 0 }))].sort((x, y) => y.qty * w.prices[y.name] - x.qty * w.prices[x.name]);
+  if (!all.length) return '<h3 style="margin-top:0">Deine Positionen</h3><p>Noch keine Positionen. Neue Trades planst du unter „Prüfen“.</p>';
+  const at = (s: string) => (s.length > 10 ? new Date(s).toLocaleString('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : s ? `Schluss ${s.slice(8)}.${s.slice(5, 7)}.` : '');
+  const rows = all.slice(0, TOP).map(p => {
+    const price = w.prices[p.name], day = dayChange(w, p.name), gain = price / p.entry - 1, part = pct(p.qty * price / D), stop = p.stop ? pct(Math.max(0, 1 - p.stop / price)) : 'ohne';
+    return `<tr><th scope="row">${w.candidates.some(c => c.name === p.name) ? `<button data-a="open" data-n="${esc(p.name)}" aria-label="${esc(p.name)}: Chart öffnen">${esc(p.name)}</button>` : esc(p.name)}<span class="m"><i style="background:${COLORS[p.cluster] ?? '#8e8e93'}"></i>${esc(p.cluster)}</span><span class="m nar">${part} vom Depot${p.stop ? `, Stopp ${stop} entfernt` : ''}</span></th><td class="wide">${spark(p.name)}</td><td>${eur(price)}<span class="m">${at(w.last(p.name).at)}</span></td><td class="${tone(day)}">${change(day)}</td><td class="${tone(gain)}">${change(gain)}</td><td class="wide">${part}</td><td class="wide">${stop}</td></tr>`;
+  }).join('');
+  return `<h3 style="margin-top:0">${all.length > TOP ? `Deine ${TOP} größten Positionen` : 'Deine Positionen'}</h3><table class="pos"><thead><tr><th scope="col">Wert</th><th scope="col" class="wide">3 Monate</th><th scope="col">Kurs</th><th scope="col">Tag</th><th scope="col">Seit Kauf</th><th scope="col" class="wide">Anteil</th><th scope="col" class="wide">Bis Stopp</th></tr></thead><tbody>${rows}</tbody></table>
+<p class="m">${all.length > TOP ? `${all.length - TOP} weitere stehen unter „Buchungen“. ` : ''}„Tag“ vergleicht mit dem Schlusskurs davor, umgerechnet in Euro.${b.positions.length ? ` Würden alle Trades genau am Stopp verkauft, verlöre das Depot ${pct(giveBack(b.positions, w.prices) / D)}.` : ''}</p>`;
 }
 
 const fresh = () => { const have = new Set(w.values.map(v => v.data_symbol)); return w.real ? new Set(live().scan?.lists.flatMap(l => l.hits).filter(h => h.state === 'Signal' && !have.has(h.value.data_symbol)).map(h => h.value.data_symbol)).size : 0; };
@@ -183,8 +185,8 @@ Limit-Order: ${z.qty} Stück zu ${eur(entry)}
 Danach Stop-Order: ${z.qty} Stück bei ${eur(stop)}${v.us ? '\nErst nach US-Börsenöffnung' : ''}</pre><div class="acts"><button data-a="copy">Notiz kopieren</button><button data-a="qty">Wieder verbergen</button></div>` : '<p class="mut">Die Stückzahl ist verborgen, weil sich daraus der Depotwert errechnen lässt.</p><button data-a="qty">Stückzahl zeigen</button>'}`}</section></div>`;
 }
 
-const VIEWS = { heute: 'Heute', suche: 'Suche', ideen: 'Ideen', watchlist: 'Watchlist', pruefen: 'Prüfen', journal: 'Journal', buchungen: 'Buchungen' } as const;
-const view = (): keyof typeof VIEWS => { const h = location.hash.slice(1); return Object.keys(VIEWS).includes(h) ? h as keyof typeof VIEWS : 'heute'; };
+const VIEWS = { dashboard: 'Dashboard', suche: 'Suche', ideen: 'Ideen', watchlist: 'Watchlist', pruefen: 'Prüfen', journal: 'Journal', buchungen: 'Buchungen' } as const;
+const view = (): keyof typeof VIEWS => { const h = location.hash.slice(1); return Object.keys(VIEWS).includes(h) ? h as keyof typeof VIEWS : 'dashboard'; };
 const paint = () => { const box = document.getElementById('chart'); if (!box) return; const n = candidate().name, f = w.rate(n); if (w.history[n].length) drawChart(box, w.history[n], num(S.form.entry) * f, num(S.form.stop) * f, S.lines); };
 /** Zeichnet nur die Trefferliste neu, damit die Eingabe ungestört bleibt. */
 const hits = () => { const box = document.getElementById('i-hits'); if (box) box.innerHTML = hitList(w, live().names); };
@@ -209,7 +211,7 @@ function render() {
     if (v === 'suche') { $('app').innerHTML = search(l.scan, l.data!.values, refreshBar(), S.busy, l.scanning, new Set(readIdeas(l.data!.ledger).filter(i => !i.ended && i.until >= berlin()).map(i => l.data!.values.find(v => v.name === i.name)?.data_symbol ?? null))); searchPaint(l.scan, S.lines); return; }
     const real = w?.real; w = world();
     if (real !== w.real || !S.form.name) choose('');
-    if (v === 'heute') { const t = tasks(); hero(t); $('app').innerHTML = today(t); } else if (v === 'pruefen') { $('app').innerHTML = examine(); paint(); } else if (v === 'ideen') { void loadNames(); $('app').innerHTML = ideasPage(w, ideaStates(), rules, S.busy); hits(); } else if (v === 'journal') $('app').innerHTML = journalPage(w, rules, S.busy); else $('app').innerHTML = bookings(w, rules, S.amounts, S.busy);
+    if (v === 'dashboard') { const t = tasks(); hero(t); $('app').innerHTML = today(t); } else if (v === 'pruefen') { $('app').innerHTML = examine(); paint(); } else if (v === 'ideen') { void loadNames(); $('app').innerHTML = ideasPage(w, ideaStates(), rules, S.busy); hits(); } else if (v === 'journal') $('app').innerHTML = journalPage(w, rules, S.busy); else $('app').innerHTML = bookings(w, rules, S.amounts, S.busy);
   } catch (e) { $('hero').innerHTML = ''; $('app').innerHTML = `<h2>Anzeige nicht möglich</h2><p role="alert">${esc(e instanceof Error ? e.message : String(e))}</p>`; }
 }
 
@@ -272,7 +274,6 @@ document.addEventListener('click', ev => {
   }
   const c = w && candidate();
   switch (b.dataset.a) {
-    case 'sim': S.sim.cluster = b.dataset.c!; if (!S.sim.drop) S.sim.drop = 15; $<HTMLInputElement>('sim').value = String(-S.sim.drop); simulate(); return;
     case 'line': { const k = b.dataset.k as LineKey; S.lines[k] = !S.lines[k]; b.setAttribute('aria-pressed', String(S.lines[k])); paint(); watchlistPaint(S.lines); searchPaint(live().scan, S.lines); return; }
     case 'copy': navigator.clipboard.writeText($('note').textContent!).then(() => { $('msg').textContent = 'Notiz kopiert.'; }, () => { $('msg').textContent = 'Kopieren nicht möglich. Bitte den Text markieren.'; }); return;
     case 'open': choose(b.dataset.n!); S.msg = ''; if (view() === 'pruefen') break; location.hash = 'pruefen'; return;
@@ -299,7 +300,6 @@ document.addEventListener('click', ev => {
 });
 document.addEventListener('input', ev => {
   const t = ev.target as HTMLInputElement;
-  if (t.id === 'sim') { S.sim.drop = -Number(t.value); simulate(); return; }
   if (t.id === 'i-q') { I.q = t.value; I.found = null; I.note = ''; hits(); return; }
   if (t.id === 'j-text') { J.text = t.value; return; }
   if (t.id === 'j-name') { J.name = t.value; return; }
@@ -316,6 +316,6 @@ document.addEventListener('input', ev => {
 });
 addEventListener('hashchange', () => { S.showQty = S.amounts = false; closeSettings(); searchClose(); ideaReset(); journalReset(); render(); scrollTo(0, 0); S.msg = ''; });
 /** Neue Kurse einblenden, aber niemandem mitten in der Eingabe das Formular wegnehmen. */
-function update() { if (view() === 'heute' || view() === 'suche' || view() === 'watchlist' || (view() === 'ideen' && !I.sel && !I.q) || !document.getElementById('app')!.querySelector('input')) render(); }
+function update() { if (view() === 'dashboard' || view() === 'suche' || view() === 'watchlist' || (view() === 'ideen' && !I.sel && !I.q) || !document.getElementById('app')!.querySelector('input')) render(); }
 watchlistStart(update);
 render();

@@ -3,10 +3,10 @@ import { book as booking, bookings } from '../src/bookings';
 import { confirmValue, parseUniverse } from '../src/engine/config';
 import { evaluate } from '../src/engine/evaluate';
 import { formatLedger, parseLedger, readLedger, type Entry } from '../src/engine/ledger';
-import { assets, clusters, crash, depotValue, openRisk } from '../src/engine/risk';
+import { assets, clusters, depotValue, openRisk } from '../src/engine/risk';
 import type { Quote } from '../src/market';
 import { toEuro } from '../src/engine/indicators';
-import { native, realWorld, type Data } from '../src/world';
+import { native, realWorld, type Data, depotDay, lastPrice } from '../src/world';
 import { bars, rules } from './helpers';
 
 const L: Entry[] = [
@@ -28,14 +28,12 @@ const data = (o: Partial<Data> = {}): Data => ({ values: parseUniverse(yaml), be
 const world = (o: Partial<Data> = {}) => realWorld(data(o), rules, '2025-02-12');
 
 describe('Langfristiger Bestand', () => {
-  it('zählt zu Depotwert, Verteilung und Crash, aber nicht zum Stopp-Risiko', () => {
+  it('zählt zu Depotwert, Verteilung, aber nicht zum Stopp-Risiko', () => {
     const w = world(), a = assets(w.book);
     expect(w.prices.Alt).toBe(160);
     expect(depotValue(w.book, w.prices)).toBe(1000 - 201 + 80 + 220);
     expect(clusters(a, [], w.prices)).toEqual({ 'KI-Thema': 220, Konsum: 80 });
     expect(openRisk(w.book.positions, [], rules)).toBe(21);
-    expect(crash(a, w.prices, 0.3).map(x => x.stopped)).toEqual([true, false]);
-    expect(crash(a, w.prices, 0.3)[1].loss).toBeCloseTo(24);
   });
   it('lässt sich teilweise und ganz verkaufen, aber nicht überverkaufen', () => {
     const sell = (qty: number): Entry => ({ id: 's' + qty, date: '2025-02-01', type: 'sell', trade: 'h', qty, price: 160, fee: 1 });
@@ -102,5 +100,22 @@ describe('Speichern', () => {
   it('zeigt Beträge erst nach dem Öffnen', () => {
     expect(bookings(world(), rules, false, false)).not.toMatch(/€|Stück,/);
     expect(bookings(world(), rules, true, false)).toMatch(/799,00\s€/);
+  });
+});
+
+describe('Tagesänderung', () => {
+  const b = bars([100, 110, 121]), at = (d: string) => ({ time: d + 'T15:00:00+00:00' });
+  it('vergleicht mit dem Handelstag davor, egal ob der Tag schon als Kerze vorliegt', () => {
+    expect(lastPrice(b, null)).toEqual({ at: b[2].date, before: 110 });
+    expect(lastPrice(b, at(b[2].date))).toEqual({ at: b[2].date, before: 110 });
+    expect(lastPrice(b, at('2025-01-07'))).toEqual({ at: '2025-01-07T15:00:00+00:00', before: 121 });
+    expect(lastPrice([], null).before).toBeNaN();
+  });
+  it('rechnet das Depot mit Cash, heute Gekauftes erst ab Einstieg', () => {
+    const w = world(), n = 'Alt', q = w.book.holdings.find(h => h.name === n)!.qty;
+    const only = { ...w, book: { ...w.book, cash: 100, positions: [], holdings: w.book.holdings.filter(h => h.name === n) }, last: () => ({ at: '', before: 80 }) };
+    expect(depotDay(only)).toBeCloseTo((100 + q * 160) / (100 + q * 80) - 1);
+    const p = { ...w.book.positions[0], name: n, qty: 1, entry: 160, openedAt: w.today };
+    expect(depotDay({ ...only, book: { ...only.book, holdings: [], positions: [p] } })).toBeCloseTo(0);
   });
 });

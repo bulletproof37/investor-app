@@ -4,7 +4,7 @@ import { trendGate } from '../src/engine/gate';
 import { atr, correlation, ema, relativeStrength, sma, swingLows } from '../src/engine/indicators';
 import { readLedger, type Entry } from '../src/engine/ledger';
 import { checkStopChange, partialQty, stopTouched, takeProfitReasons } from '../src/engine/positions';
-import { clusters, crash, openRisk } from '../src/engine/risk';
+import { clusters, openRisk } from '../src/engine/risk';
 import { positionSize } from '../src/engine/sizing';
 import { usOpenInBerlin, weekdaysBetween } from '../src/engine/time';
 import { bars, file, pos, rules } from './helpers';
@@ -113,10 +113,9 @@ describe('Risiko und Klumpen', () => {
     expect(openRisk([pos()], [], rules)).toBe(51);
     expect(openRisk([pos({ stop: 110 })], [], rules)).toBe(1);
   });
-  it('fasst Themen zusammen und simuliert den Sturz nur im gewählten Thema', () => {
+  it('fasst Themen zusammen', () => {
     const p = [pos(), pos({ id: 'u', name: 'Y', cluster: 'B' })], px = { X: 100, Y: 50 };
     expect(clusters(p, [], px)).toEqual({ A: 1000, B: 500 });
-    expect(crash(p, px, 0.2, 'A').map(x => [x.loss, x.stopped])).toEqual([[200, true], [0, true]]);
   });
 });
 

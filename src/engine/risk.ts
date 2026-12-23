@@ -28,11 +28,3 @@ export function clusters(pos: Asset[], planned: Planned[], prices: Prices): Reco
   planned.forEach(p => { g[p.cluster] = (g[p.cluster] ?? 0) + p.qty * p.limit; });
   return g;
 }
-
-/** Kurssturz über Nacht (drop 0..1), optional nur für ein Thema. Verkauf erst zum gefallenen Kurs. */
-export function crash(pos: Asset[], prices: Prices, drop: number, cluster = '') {
-  return pos.map(p => {
-    const d = !cluster || p.cluster === cluster ? drop : 0, now = px(p, prices);
-    return { id: p.id, drop: d, loss: now * d * p.qty, stopped: now * (1 - d) <= p.stop };
-  });
-}
