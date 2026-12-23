@@ -1,12 +1,14 @@
 import { drawChart, lineButtons, type LineKey } from './chart';
-import { parseBenchmarks, parseUniverse } from './engine/config';
+import { confirmValue, parseBenchmarks, parseFx, parseUniverse } from './engine/config';
 import { pct } from './engine/evaluate';
 import { trendGate } from './engine/gate';
+import { formatLedger, parseLedger, readLedger, type Entry } from './engine/ledger';
 import { distanceToHigh, relativeStrength } from './engine/indicators';
 import { weekdaysBetween } from './engine/time';
 import type { Rules, Value } from './engine/types';
-import { Repo, validRepo } from './github';
-import { parsePrices, parseStatus, refresh, type FetchStatus, type Quote } from './market';
+import { GitHubError, Repo, validRepo } from './github';
+import { parsePrices, parseStatus, refresh, type Quote } from './market';
+import type { Data } from './world';
 
 const KEY = 'setup-depot.token', REPO = 'setup-depot.repo', WAIT = 120_000;
 const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -20,7 +22,7 @@ const session = store('sessionStorage'), local = store('localStorage');
 const owner = /^([a-z0-9-]+)\.github\.io$/i.exec(location.hostname)?.[1];
 const W = {
   token: session.get(KEY) ?? local.get(KEY) ?? '', repo: local.get(REPO) ?? (owner ? `${owner}/investor-data` : ''),
-  data: null as { values: Value[]; bench: Record<string, string>; quotes: Record<string, Quote>; status: FetchStatus } | null,
+  data: null as Data | null,
   loading: false, refreshing: false, lastRefresh: 0, error: '', info: '', filter: 'Alle', open: '',
 };
 const SECTOR: Record<string, string> = { ki_semiconductors: 'Halbleiter', robotics_automation: 'Robotik', datacenter_energy: 'Rechenzentren', defence: 'Defence', big_tech: 'Big Tech', cybersecurity: 'Cybersecurity', pharma_healthcare: 'Pharma', other: 'Sonstige' };
@@ -31,9 +33,35 @@ const day = (d: string) => d.split('-').reverse().join('.');
 
 async function loadAll() {
   const r = new Repo(W.repo, W.token);
-  const [uni, prices, status] = await Promise.all([r.text('config/universe.yaml'), r.text('prices.json', 'prices'), r.text('status.json', 'prices')]);
-  W.data = { values: parseUniverse(uni), bench: parseBenchmarks(uni), quotes: parsePrices(prices), status: parseStatus(status) };
+  const [uni, prices, status, led] = await Promise.all([r.text('config/universe.yaml'), r.text('prices.json', 'prices'), r.text('status.json', 'prices'), r.file('ledger.json')]);
+  W.data = { values: parseUniverse(uni), bench: parseBenchmarks(uni), fx: parseFx(uni), ledger: led ? parseLedger(led.text) : [], quotes: parsePrices(prices), status: parseStatus(status) };
 }
+/** Hängt Buchungen an den neuesten Stand auf GitHub an. Rechnet vorher durch, ob das Ledger damit noch stimmt. */
+export async function append(add: Entry[], r: Rules) {
+  const repo = new Repo(W.repo, W.token);
+  for (let i = 0; ; i++) {
+    const f = await repo.file('ledger.json'), cur = f ? parseLedger(f.text) : [];
+    const next = cur.some(e => e.id === add[0].id) ? cur : [...cur, ...add];
+    if (next !== cur) {
+      if (readLedger(next, r).cash < -0.005) throw new Error('Dafür reicht das Cash in der App nicht. Bitte zuerst unter Buchungen abgleichen.');
+      try { await repo.write('ledger.json', formatLedger(next), f?.sha ?? null, 'Buchung aus der App'); }
+      catch (e) { if (i === 0 && e instanceof GitHubError && (e.kind === 'conflict' || e.kind === 'network')) continue; throw e; }
+    }
+    if (W.data) W.data = { ...W.data, ledger: next };
+    return;
+  }
+}
+export async function approve(name: string) {
+  const repo = new Repo(W.repo, W.token), f = await repo.file('config/universe.yaml');
+  if (!f) throw new Error('universe.yaml fehlt');
+  const text = confirmValue(f.text, name);
+  if (text !== f.text) await repo.write('config/universe.yaml', text, f.sha, `${name} zum Handel freigegeben`);
+  if (W.data) W.data = { ...W.data, values: parseUniverse(text) };
+}
+export const live = () => ({ data: W.data, connected: !!W.token, loading: W.loading, error: W.error });
+export const refreshBar = () => { const s = W.data!.status, n = Object.keys(s.failed).length, cool = Date.now() - W.lastRefresh < WAIT; return `<div class="acts" style="align-items:center"><button class="pri" data-a="w-refresh"${W.refreshing || cool ? ' disabled' : ''}>${W.refreshing ? 'Kurse werden geholt …' : 'Kurse jetzt aktualisieren'}</button><span class="mut">${W.refreshing ? 'Das dauert meist ein bis zwei Minuten. Du kannst weiterarbeiten.' : `Zuletzt abgerufen: ${when(s.finishedAt)} Uhr${n ? `, ${n} von ${s.total} fehlgeschlagen` : ''}`}</span></div>${note()}`; };
+export const load = () => { if (W.token && !W.data && !W.loading && !W.error) document.dispatchEvent(new CustomEvent('w-load')); };
+
 async function run(work: () => Promise<void>, flag: 'loading' | 'refreshing', render: () => void) {
   if (W.loading || W.refreshing) return;
   W[flag] = true; W.error = W.info = ''; render();
@@ -66,20 +94,19 @@ export function watchlist(r: Rules): string {
     if (!W.loading) queueMicrotask(() => document.dispatchEvent(new CustomEvent('w-load')));
     return '<h2>Kurse werden geladen …</h2>';
   }
-  const { values, quotes, bench, status } = W.data;
+  const { values, quotes, bench } = W.data, book = readLedger(W.data.ledger, r);
   const rows = values.map(v => ({ v, q: v.data_symbol ? quotes[v.data_symbol] : undefined })).map(x => ({ ...x, j: judge(x.v, x.q, r, quotes[bench[x.v.currency ?? '']]) }));
   const order = ['Signal', 'Prüfen', 'Ruhig', 'Gesperrt'];
   const shown = rows.filter(x => W.filter === 'Alle' || (W.filter === 'ETFs' ? x.v.type === 'etf' : x.v.sector === W.filter))
     .sort((a, b) => order.indexOf(a.j?.state ?? 'Prüfen') - order.indexOf(b.j?.state ?? 'Prüfen') || (b.j?.rs || -1e9) - (a.j?.rs || -1e9));
-  const signals = rows.filter(x => x.j?.state === 'Signal').length, bad = Object.keys(status.failed).length;
-  const cool = Date.now() - W.lastRefresh < WAIT;
+  const signals = rows.filter(x => x.j?.state === 'Signal').length, mine = new Set([...book.holdings, ...book.positions].map(p => p.name));
   return `<h2>${signals} von ${rows.length} Werten mit Chartsignal</h2>
-<div class="acts" style="align-items:center"><button class="pri" data-a="w-refresh"${W.refreshing || cool ? ' disabled' : ''}>${W.refreshing ? 'Kurse werden geholt …' : 'Kurse jetzt aktualisieren'}</button><span class="mut">${W.refreshing ? 'Das dauert meist ein bis zwei Minuten. Du kannst weiterarbeiten.' : `Zuletzt abgerufen: ${when(status.finishedAt)} Uhr${bad ? `, ${bad} von ${status.total} fehlgeschlagen` : ''}`}</span></div>${note()}
+${refreshBar()}
 <p class="mut">Signale entstehen nur aus abgeschlossenen Handelstagen. Der laufende Kurs steht getrennt daneben und kann verzögert sein. Ein Chartsignal ist keine Empfehlung.</p>
 <div class="acts" role="group" aria-label="Filtern">${['Alle', 'ETFs', ...new Set(values.map(v => v.sector))].map(f => `<button data-a="w-filter" data-f="${esc(f)}" aria-pressed="${f === W.filter}"${f === W.filter ? ' class="pri"' : ''}>${esc(SECTOR[f] ?? f)}</button>`).join('')}</div>
 ${shown.map(({ v, q, j }) => {
     const cls = j?.state === 'Signal' ? 'OK' : j?.state === 'Gesperrt' ? 'FAIL' : j?.state === 'Ruhig' ? '' : 'WARN', cur = v.currency ?? '', open = W.open === v.name;
-    return `<div class="row"><span class="st ${cls}">${j?.state ?? 'Prüfen'}</span><div><b>${esc(v.name)}</b><br><span class="mut">${esc(j?.reason ?? (q?.error ? 'Abruf fehlgeschlagen: ' + q.error : 'Noch keine Kursdaten.'))}</span></div>${j ? `<div><b>${money(j.last.close, cur)}</b> ${signed(j.change)}<br><span class="mut">Schluss ${day(j.last.date)}${q!.live ? `, aktuell ${money(q!.live.price, cur)} (${when(q!.live.time)})` : ''}</span></div><div><b>${Number.isFinite(j.rs) ? (j.rs < 0 ? '−' : '+') + Math.abs(j.rs).toFixed(0) + ' Punkte' : 'keine Angabe'}</b><br><span class="mut">zum Index in 6 Monaten, ${pct(Math.abs(j.high))} unter Hoch</span></div><button data-a="w-open" data-n="${esc(v.name)}" aria-expanded="${open}" aria-label="Chart zu ${esc(v.name)}">${open ? 'Schließen' : 'Chart'}</button>` : ''}</div>${open && j ? `<div class="box" style="background:none;padding:14px 0"><div id="w-chart" style="height:460px" role="img" aria-label="Kerzenchart ${esc(v.name)}"></div><div class="lns" role="group" aria-label="Linien im Chart">@@LINES@@</div><p class="mut">${v.type === 'stock' ? `Quartalszahlen: ${q!.earnings ? day(q!.earnings) : 'Termin unbekannt'}. ` : ''}${v.isin ? `ISIN ${esc(v.isin)}. ` : 'ISIN noch nicht belegt. '}${v.tr_confirmed ? 'Zum Handel freigegeben.' : 'Wird nur beobachtet, noch nicht freigegeben.'}</p><div class="acts">${v.tradingview_symbol ? `<a class="btn" style="text-decoration:none" target="_blank" rel="noopener noreferrer" href="https://de.tradingview.com/chart/?symbol=${encodeURIComponent(v.tradingview_symbol)}">In TradingView öffnen</a>` : ''}</div><p class="mut">Chart: <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" style="color:inherit">TradingView Lightweight Charts</a></p></div>` : ''}`;
+    return `<div class="row"><span class="st ${cls}">${j?.state ?? 'Prüfen'}</span><div><b>${esc(v.name)}</b>${mine.has(v.name) ? ' <span class="mut">im Depot</span>' : ''}<br><span class="mut">${esc(j?.reason ?? (q?.error ? 'Abruf fehlgeschlagen: ' + q.error : 'Noch keine Kursdaten.'))}</span></div>${j ? `<div><b>${money(j.last.close, cur)}</b> ${signed(j.change)}<br><span class="mut">Schluss ${day(j.last.date)}${q!.live ? `, aktuell ${money(q!.live.price, cur)} (${when(q!.live.time)})` : ''}</span></div><div><b>${Number.isFinite(j.rs) ? (j.rs < 0 ? '−' : '+') + Math.abs(j.rs).toFixed(0) + ' Punkte' : 'keine Angabe'}</b><br><span class="mut">zum Index in 6 Monaten, ${pct(Math.abs(j.high))} unter Hoch</span></div><button data-a="w-open" data-n="${esc(v.name)}" aria-expanded="${open}" aria-label="Chart zu ${esc(v.name)}">${open ? 'Schließen' : 'Chart'}</button>` : ''}</div>${open && j ? `<div class="box" style="background:none;padding:14px 0"><div id="w-chart" style="height:460px" role="img" aria-label="Kerzenchart ${esc(v.name)}"></div><div class="lns" role="group" aria-label="Linien im Chart">@@LINES@@</div><p class="mut">${v.type === 'stock' ? `Quartalszahlen: ${q!.earnings ? day(q!.earnings) : 'Termin unbekannt'}. ` : ''}${v.isin ? `ISIN ${esc(v.isin)}. ` : 'ISIN noch nicht belegt. '}${v.tr_confirmed ? 'Zum Handel freigegeben.' : 'Wird nur beobachtet, noch nicht freigegeben.'}</p><div class="acts">${v.tradingview_symbol ? `<a class="btn" style="text-decoration:none" target="_blank" rel="noopener noreferrer" href="https://de.tradingview.com/chart/?symbol=${encodeURIComponent(v.tradingview_symbol)}">In TradingView öffnen</a>` : ''}</div><p class="mut">Chart: <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" style="color:inherit">TradingView Lightweight Charts</a></p></div>` : ''}`;
   }).join('')}
 <div class="acts"><button data-a="w-logout">Verbindung auf diesem Gerät trennen</button></div>`;
 }
@@ -91,7 +118,6 @@ export function watchlistPaint(on: Record<LineKey, boolean>) {
   if (l?.textContent === '@@LINES@@') l.innerHTML = lineButtons(on);
   drawChart(box, W.data!.quotes[v.data_symbol].bars, NaN, NaN, on);
 }
-export const watchlistReady = () => W.data !== null;
 export const closeSettings = () => { W.open = ''; if (W.data) W.error = W.info = ''; };
 
 let again: () => void = () => {};

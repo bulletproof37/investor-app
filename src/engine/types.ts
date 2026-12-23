@@ -29,4 +29,6 @@ export interface Position {
   initialStop: number; initialQty: number; stop: number; stopSince: string; stopConfirmed: boolean;
   openedAt: string; fees: number; realized: number;
 }
+/** Langfristiger Bestand: zählt zu Depotwert und Verteilung, hat bewusst keinen Stopp und kein Stopp-Risiko. */
+export interface Holding { id: string; name: string; cluster: string; qty: number; entry: number }
 export interface Planned { id: string; name: string; cluster: string; setup: Setup; qty: number; limit: number; stop: number; date: string }

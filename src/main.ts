@@ -8,112 +8,142 @@ import { drawChart, lineButtons, LINES, type LineKey } from './chart';
 import * as demo from './demo';
 import { parseRules } from './engine/config';
 import { evaluate, pct } from './engine/evaluate';
-import { distanceToHigh, relativeStrength } from './engine/indicators';
+import { trendGate } from './engine/gate';
 import { readLedger, type Entry } from './engine/ledger';
-import { closeSettings, watchlist, watchlistClick, watchlistPaint, watchlistStart, watchlistReady } from './watchlist';
+import { append, approve, closeSettings, live, load, refreshBar, watchlist, watchlistClick, watchlistPaint, watchlistStart } from './watchlist';
 import { stopTouched, takeProfitReasons } from './engine/positions';
-import { clusters, crash, giveBack, marketValue, openRisk } from './engine/risk';
+import { assets, clusters, crash, depotValue, giveBack, openRisk } from './engine/risk';
+import { weekdaysBetween } from './engine/time';
+import { book as booking, bookings, num } from './bookings';
+import { demoWorld, native, realWorld, type World } from './world';
 
 const rules = parseRules(rulesText);
-const COLORS: Record<string, string> = { 'KI-Thema': '#0a84ff', Cybersecurity: '#e0560a', Pharma: '#249a4f', Defence: '#a855c7' };
+const COLORS: Record<string, string> = { 'KI-Thema': '#0a84ff', Cybersecurity: '#e0560a', Pharma: '#249a4f', Defence: '#a855c7', Konsum: '#e0a100', Luftfahrt: '#0e9f9f', 'Big Tech': '#e0609a' };
 const LABEL: Record<string, string> = { pullback: 'Pullback', breakout: 'Breakout', sector_etf: 'Sektor-ETF' };
 
 const S = {
   ledger: [...demo.LEDGER] as Entry[],
-  form: { i: 0, entry: '', stop: '', risk: rules.risk.per_trade },
-  sim: { drop: 0, cluster: '' }, ack: false, showQty: false, rejecting: false, msg: '',
+  form: { name: '', entry: '', stop: '', risk: rules.risk.per_trade },
+  sim: { drop: 0, cluster: '' }, ack: false, showQty: false, rejecting: false, msg: '', amounts: false, busy: false,
   lines: { s20: false, s50: true, s200: true, fib: true, zone: true, vol: true } as Record<LineKey, boolean>,
 };
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const eur = (x: number) => x.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
-/** Deutsche Eingabe. Alles Mehrdeutige wird NaN, statt still falsch gelesen zu werden. */
-const num = (v: string) => (/^\d+([.,]\d+)?$/.test(v.trim()) ? Number(v.trim().replace(',', '.')) : NaN);
-const de = (x: number) => String(x).replace('.', ',');
+const de = (x: number) => (Number.isFinite(x) ? String(x).replace('.', ',') : '');
+const berlin = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
 
-const choose = (i: number) => {
-  const c = demo.CANDIDATES[i];
-  S.form = { ...S.form, i, entry: de(c.entry), stop: de(c.stop) };
+let w: World;
+/** Mit Verbindung nur echte Daten, ohne Verbindung nur Demo. */
+const world = (): World => { const d = live().data; return d ? realWorld(d, rules, berlin()) : demoWorld(S.ledger, rules); };
+const candidate = () => w.candidates.find(c => c.name === S.form.name) ?? w.candidates[0];
+const choose = (name: string) => {
+  const c = w.candidates.find(x => x.name === name) ?? w.candidates[0];
+  S.form = { ...S.form, name: c.name, entry: de(c.entry), stop: de(c.stop) };
   S.ack = S.rejecting = S.showQty = false;
 };
-const book = () => readLedger(S.ledger, rules);
-const check = (i: number, entry: number, stop: number, riskPct: number) => {
-  const c = demo.CANDIDATES[i];
-  return evaluate({ ...c, entry, stop, riskPct, value: demo.UNIVERSE.find(v => v.name === c.name), bars: demo.HISTORY[c.name], today: demo.TODAY, book: book(), prices: demo.PRICES, history: demo.HISTORY, universe: demo.UNIVERSE }, rules);
+const check = (name: string, entry: number, stop: number, riskPct: number) => {
+  const c = w.candidates.find(x => x.name === name)!;
+  return evaluate({ ...c, entry, stop, riskPct, value: w.values.find(v => v.name === name), bars: w.history[name], today: w.today, book: w.book, prices: w.prices, history: w.history, universe: w.values }, rules);
 };
-const add = (e: Record<string, unknown>) => { S.ledger.push({ id: crypto.randomUUID(), date: demo.TODAY, ...e } as Entry); };
+/** Speichert Buchungen: in der Demo nur im Speicher, sonst in investor-data. */
+async function commit(add: Record<string, unknown>[], msg: string, done: () => void = () => {}) {
+  if (S.busy) return;
+  const entries = add.map(e => ({ id: crypto.randomUUID(), date: w.today, ...e }) as Entry);
+  S.busy = true;
+  try {
+    if (w.real) { $('msg').textContent = 'Wird gespeichert …'; await append(entries, rules); }
+    else { const next = [...S.ledger, ...entries]; if (readLedger(next, rules).cash < 0) throw new Error('Dafür reicht das Cash nicht.'); S.ledger = next; }
+    S.msg = msg + (w.real ? '' : ' Im Demomodus gilt das nur bis zum Neuladen.'); done();
+  } catch (e) {
+    const t = e instanceof Error ? e.message : String(e);
+    S.msg = 'Nicht gespeichert. ' + (t.startsWith('Ledger:') ? `Das passt nicht zu den übrigen Buchungen (${t.slice(8)}).` : t);
+  }
+  S.busy = false; render(); S.msg = '';
+}
 
+type Task = { name: string; text: string; go: string };
 function tasks() {
-  const b = book(), must: [string, string][] = [], can: [string, string, number][] = [];
+  const b = w.book, must: Task[] = [], can: Task[] = [];
+  const trouble = (n: string) => { const h = w.history[n], c = w.candidates.find(x => x.name === n); return !h.length || c?.trouble || weekdaysBetween(h[h.length - 1].date, w.today) > rules.data.max_stale_weekdays; };
+  if (w.real) assets(b).forEach(p => { if (trouble(p.name)) must.push({ name: p.name, text: 'Kursdaten fehlen oder sind veraltet. Bitte aktualisieren.', go: '' }); });
   b.positions.forEach(p => {
-    if (stopTouched(p, demo.HISTORY[p.name])) must.push([p.name, 'Stopp vermutlich ausgelöst, bitte Ausführung eintragen.']);
-    if (!p.stopConfirmed) must.push([p.name, 'Stop-Order bei Trade Republic noch nicht bestätigt.']);
-    const t = takeProfitReasons(p, demo.HISTORY[p.name], rules);
-    if (t.length) can.push([p.name, 'Teilgewinn prüfen: ' + t.join(' '), -1]);
+    if (stopTouched(p, w.euroBars(p.name))) must.push({ name: p.name, text: 'Stopp vermutlich ausgelöst, bitte Ausführung eintragen.', go: 'buchungen' });
+    if (!p.stopConfirmed) must.push({ name: p.name, text: 'Stop-Order bei Trade Republic noch nicht bestätigt.', go: 'buchungen' });
+    const t = takeProfitReasons(native(p, w), w.history[p.name], rules);
+    if (t.length) can.push({ name: p.name, text: 'Teilgewinn prüfen: ' + t.join(' '), go: '' });
   });
-  b.planned.forEach(p => must.push([p.name, 'Geplant. Ausführung noch nicht nachgetragen.']));
-  demo.CANDIDATES.forEach((c, i) => { if (!check(i, c.entry, c.stop, rules.risk.per_trade).blocked) can.push([c.name, 'Chartsignal: ' + LABEL[c.setup], i]); });
+  b.planned.forEach(p => must.push({ name: p.name, text: 'Geplant. Ausführung noch nicht nachgetragen.', go: 'buchungen' }));
+  w.candidates.forEach(c => {
+    const bad = check(c.name, c.entry, c.stop, rules.risk.per_trade).checks.filter(k => k.blocking && k.status === 'FAIL').map(k => k.id);
+    // Fehlt nur die Freigabe, bleibt das Signal sichtbar
+    const only = bad.length === 1 && bad[0] === 'universe' && !w.values.find(v => v.name === c.name)!.tr_confirmed;
+    if (!bad.length || only) can.push({ name: c.name, text: `Chartsignal: ${LABEL[c.setup]}${only ? '. Noch nicht zum Handel freigegeben' : ''}`, go: 'pruefen' });
+  });
+  const cash = w.ledger.filter(e => e.type === 'deposit' || e.type === 'cash_adjust').map(e => e.date).sort().pop();
+  if (w.real && cash && Date.parse(w.today) - Date.parse(cash) > 31 * 864e5) can.push({ name: 'Cash', text: 'Seit über einem Monat nicht abgeglichen.', go: 'buchungen' });
   return { must, can };
 }
 const headline = (t: ReturnType<typeof tasks>) => (t.must.length ? 'Heute musst du handeln' : t.can.length ? 'Heute musst du nichts tun, kannst aber' : 'Heute nichts zu tun');
 
 function hero(t: ReturnType<typeof tasks>) {
-  const b = book(), D = b.cash + marketValue(b.positions, demo.PRICES), risk = openRisk(b.positions, b.planned, rules) / D;
-  const th = Object.entries(clusters(b.positions, [], demo.PRICES)).sort((x, y) => y[1] - x[1]);
+  const b = w.book, all = assets(b), D = depotValue(b, w.prices), risk = openRisk(b.positions, b.planned, rules) / D;
+  const th = Object.entries(clusters(all, [], w.prices)).sort((x, y) => y[1] - x[1]);
   let off = 0;
   const arc = (v: number, c: string, r = 170, w = 26) => { const x = `<circle cx="200" cy="200" r="${r}" pathLength="100" stroke="${c}" style="stroke-width:${w}" stroke-dasharray="${Math.max(0, v * 100 - 0.7)} 100" stroke-dashoffset="${-off}" transform="rotate(-90 200 200)"/>`; off += v * 100; return x; };
   let rings = th.map(([c, v]) => arc(v / D, COLORS[c] ?? '#8e8e93')).join('') + arc(b.cash / D, '#c7c7cc');
   off = 0; rings += arc(1, '#e8e8ed', 138, 10);
   off = 0; rings += arc(Math.min(1, risk / rules.risk.total_max), '#1d1d1f', 138, 10);
-  const left = (p: { stop: number; name: string }) => Math.max(0, (p.stop / demo.PRICES[p.name] - 1) * 100 + 30) / 0.3;
+  const left = (p: { stop: number; name: string }) => Math.max(0, (p.stop / w.prices[p.name] - 1) * 100 + 30) / 0.3;
   const share = (v: number) => (v / D >= rules.cluster.high ? ', hohes Klumpenrisiko' : v / D >= rules.cluster.warn ? ', Klumpenrisiko' : '');
   $('hero').innerHTML = `<div class="hg"><h2>${headline(t)}</h2>
-<div><div class="ring"><svg viewBox="0 0 400 400" role="img" aria-label="Verteilung des Depots nach Themen, innen das genutzte Gesamtrisiko">${rings}</svg><div><span class="m">Depotwert</span><b id="dv"></b><span class="m">${b.positions.length} Positionen</span></div></div>
+<div><div class="ring"><svg viewBox="0 0 400 400" role="img" aria-label="Verteilung des Depots nach Themen, innen das genutzte Gesamtrisiko">${rings}</svg><div><span class="m">Depotwert</span><b id="dv"></b><span class="m">${all.length} ${all.length === 1 ? 'Position' : 'Positionen'}</span></div></div>
 <div class="key">${th.map(([c, v]) => `<i style="background:${COLORS[c] ?? '#8e8e93'}"></i><span>${esc(c)}${share(v)}</span><b>${pct(v / D)}</b>`).join('')}<i style="background:#c7c7cc"></i><span>Cash</span><b>${pct(b.cash / D)}</b><i style="background:#1d1d1f"></i><span>Gesamtrisiko, höchstens ${pct(rules.risk.total_max)}</span><b>${pct(risk, 2)}</b></div></div>
 <div><b style="font-size:21px">Was passiert, wenn es über Nacht kracht?</b><div class="chips" role="group" aria-label="Was fällt">${['', ...th.map(x => x[0])].map(c => `<button data-a="sim" data-c="${esc(c)}">${esc(c) || 'Alles fällt'}</button>`).join('')}</div>
-${b.positions.map(p => `<div class="lane"><div><b>${esc(p.name)}</b><span id="lt-${p.id}"></span></div><div class="trk"><u style="width:calc(${left(p)}% + 11px)"></u><s style="left:${left(p)}%"></s><em id="ld-${p.id}" style="background:${COLORS[p.cluster] ?? '#8e8e93'}"></em></div></div>`).join('')}
-<label for="sim" class="m">Regler nach links ziehen: Kurssturz bis 30 %. Der schwarze Strich ist der Stopp.</label><input type="range" id="sim" min="-30" max="0" step="1" value="${-S.sim.drop}"><div id="out" aria-live="polite"></div></div></div>`;
+${all.map(p => `<div class="lane"><div><b>${esc(p.name)}</b><span id="lt-${p.id}"></span></div><div class="trk">${p.stop ? `<u style="width:calc(${left(p)}% + 11px)"></u><s style="left:${left(p)}%"></s>` : ''}<em id="ld-${p.id}" style="background:${COLORS[p.cluster] ?? '#8e8e93'}"></em></div></div>`).join('')}
+<label for="sim" class="m">Regler nach links ziehen: Kurssturz bis 30 %.${b.positions.length ? ' Der schwarze Strich ist der Stopp.' : ''}</label><input type="range" id="sim" min="-30" max="0" step="1" value="${-S.sim.drop}"><div id="out" aria-live="polite"></div></div></div>`;
   simulate();
 }
 function simulate() {
-  const b = book(), D = b.cash + marketValue(b.positions, demo.PRICES), res = crash(b.positions, demo.PRICES, S.sim.drop / 100, S.sim.cluster);
+  const b = w.book, all = assets(b), D = depotValue(b, w.prices), res = crash(all, w.prices, S.sim.drop / 100, S.sim.cluster);
   const loss = res.reduce((a, x) => a + x.loss, 0), hit = res.filter(x => x.stopped).length;
   res.forEach((x, i) => {
-    const p = b.positions[i];
+    const p = all[i];
     $('ld-' + x.id).style.left = (30 - x.drop * 100) / 0.3 + '%';
-    $('lt-' + x.id).textContent = x.stopped ? 'Stopp gerissen' : `Stopp ${pct(1 - p.stop / demo.PRICES[p.name])} entfernt`;
+    $('lt-' + x.id).textContent = !p.stop ? 'langfristig, ohne Stopp' : x.stopped ? 'Stopp gerissen' : `Stopp ${pct(1 - p.stop / w.prices[p.name])} entfernt`;
   });
   $('dv').textContent = pct(1 - loss / D);
   document.querySelectorAll<HTMLElement>('[data-a=sim]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.c === S.sim.cluster)));
   $('out').innerHTML = S.sim.drop
-    ? `<b>Das Depot verliert ${pct(loss / D)}</b><span class="m">${hit} von ${res.length} Stopps gerissen. ${hit ? 'Bei einer Kurslücke wird erst zum tieferen Kurs verkauft, nicht am Stopp.' : 'Bis hierhin ist es nur ein Buchverlust.'}</span>`
-    : `<b>Noch ist alles ruhig</b><span class="m">Würden alle Positionen genau am Stopp verkauft, verlöre das Depot ${pct(giveBack(b.positions, demo.PRICES) / D)}.</span>`;
+    ? `<b>Das Depot verliert ${pct(loss / D)}</b><span class="m">${b.positions.length ? `${hit} von ${b.positions.length} Stopps gerissen. ` : ''}${hit ? 'Bei einer Kurslücke wird erst zum tieferen Kurs verkauft, nicht am Stopp.' : 'Bis hierhin ist es nur ein Buchverlust.'}</span>`
+    : `<b>Noch ist alles ruhig</b><span class="m">${b.positions.length ? `Würden alle Trades genau am Stopp verkauft, verlöre das Depot ${pct(giveBack(b.positions, w.prices) / D)}. ` : ''}${b.holdings.length ? 'Langfristige Werte haben keinen Stopp und fallen voll mit.' : ''}</span>`;
 }
 
 function today(t: ReturnType<typeof tasks>) {
-  const row = (n: string, text: string, i = -1) => `<div class="row"><div><b>${esc(n)}</b><br>${esc(text)}</div>${i >= 0 ? `<button data-a="open" data-i="${i}" aria-label="${esc(n)} prüfen">Prüfen</button>` : ''}</div>`;
-  const points = demo.CANDIDATES.map((c, i) => {
-    const h = demo.HISTORY[c.name], rs = relativeStrength(h, demo.INDEX, 126), d = distanceToHigh(h) * 100;
-    const v = demo.UNIVERSE.find(u => u.name === c.name)!, locked = check(i, c.entry, c.stop, rules.risk.per_trade).checks.some(k => k.status === 'FAIL' && k.id !== 'duplicate');
-    return { c, i, v, locked, x: Math.max(4, Math.min(94, (d + 30) / 30 * 90 + 4)), y: Math.max(6, Math.min(94, (30 - rs) / 50 * 100)) };
-  }).sort((a, b) => a.y - b.y);
+  const row = (x: Task) => `<div class="row"><div><b>${esc(x.name)}</b><br>${esc(x.text)}</div>${x.go === 'pruefen' ? `<button data-a="open" data-n="${esc(x.name)}" aria-label="${esc(x.name)} prüfen">Prüfen</button>` : x.go ? '<a class="btn" style="text-decoration:none" href="#buchungen">Zu den Buchungen</a>' : ''}</div>`;
+  const MOST = 12, strong = w.candidates.map(c => ({ c, rs: w.rs(c.name), d: w.high(c.name) * 100 })).filter(x => Number.isFinite(x.rs) && Number.isFinite(x.d)).sort((a, b) => b.rs - a.rs).slice(0, MOST);
+  const points = strong.map(({ c, rs, d }) => {
+    const locked = !trendGate(w.history[c.name], c.setup, rules).trend || check(c.name, c.entry, c.stop, rules.risk.per_trade).checks.some(k => k.status === 'FAIL' && ['data', 'pharma'].includes(k.id));
+    return { c, locked, x: Math.max(4, Math.min(94, (d + 30) / 30 * 90 + 4)), y: Math.max(6, Math.min(94, (30 - rs) / 50 * 100)) };
+  });
   // Beschriftungen auseinanderziehen, damit sie sich nicht überdecken
   points.forEach((p, k) => { if (k) p.y = Math.max(p.y, points[k - 1].y + 7); });
-  return `${t.must.length ? '<h3 style="margin-top:0">Muss</h3>' + t.must.map(x => row(...x)).join('') : ''}
-${t.can.length ? `<h3${t.must.length ? '' : ' style="margin-top:0"'}>Kann</h3>` + t.can.map(x => row(...x)).join('') : ''}
-<h3>Wo gerade Stärke ist</h3><p class="mut">Weiter oben: stärker als der Index über 6 Monate. Weiter rechts: näher am 52-Wochen-Hoch. Das zeigt nur Kursdaten und ist keine Empfehlung. Antippen öffnet die Prüfung.</p>
-<div class="map"><div class="z"></div><span class="ax" style="right:12px;top:8px">Stark und nah am Hoch</span><span class="ax" style="left:12px;bottom:8px">Schwach und weit weg</span><span class="ax" style="left:12px;top:calc(60% + 3px)">Wie der Index</span>${points.map(p => `<button data-a="open" data-i="${p.i}" class="pt ${p.x > 50 ? 'l' : ''} ${p.locked ? 'x' : ''}" style="${p.x > 50 ? 'right:' + (100 - p.x) : 'left:' + p.x}%;top:${p.y}%">${esc(p.c.name)}${p.locked ? ', gesperrt' : ''}</button>`).join('')}</div>
-<p class="mut">Datenstand ${demo.TODAY.split('-').reverse().join('.')}</p>`;
+  for (let k = points.length - 1, top = 95; k >= 0; k--, top -= 7) points[k].y = Math.min(points[k].y, top);
+  return `${w.real ? refreshBar() : ''}${t.must.length ? '<h3 style="margin-top:0">Muss</h3>' + t.must.map(row).join('') : ''}
+${t.can.length ? `<h3${t.must.length ? '' : ' style="margin-top:0"'}>Kann</h3>` + t.can.map(row).join('') : ''}
+<h3>Wo gerade Stärke ist</h3><p class="mut">Weiter oben: stärker als der Index über 6 Monate. Weiter rechts: näher am 52-Wochen-Hoch. ${w.values.length > MOST ? `Gezeigt werden die ${MOST} stärksten Werte der Watchlist. ` : ''}Rot umrandet: Trend nicht in Ordnung. Das zeigt nur Kursdaten und ist keine Empfehlung. Antippen öffnet die Prüfung.</p>
+<div class="map"><div class="z"></div><span class="ax" style="right:12px;top:8px">Stark und nah am Hoch</span><span class="ax" style="left:12px;bottom:8px">Schwach und weit weg</span><span class="ax" style="left:12px;top:calc(60% + 3px)">Wie der Index</span>${points.map(p => `<button data-a="open" data-n="${esc(p.c.name)}" class="pt ${p.x > 50 ? 'l' : ''} ${p.locked ? 'x' : ''}" style="${p.x > 50 ? 'right:' + (100 - p.x) : 'left:' + p.x}%;max-width:${p.x > 50 ? p.x : 100 - p.x}%;top:${p.y}%" title="${esc(p.c.name)}"><span>${esc(p.c.name.replace(/ UCITS ETF$/, ''))}${p.locked ? ', gesperrt' : ''}</span></button>`).join('')}</div>${w.real ? '' : `<p class="mut">Datenstand ${w.today.split('-').reverse().join('.')}</p>`}`;
 }
 
 function examine() {
-  const f = S.form, c = demo.CANDIDATES[f.i], v = demo.UNIVERSE.find(u => u.name === c.name)!, entry = num(f.entry), stop = num(f.stop);
-  const r = check(f.i, entry, stop, f.risk), b = book(), z = r.size;
+  const f = S.form, c = candidate(), v = w.values.find(u => u.name === c.name)!, entry = num(f.entry), stop = num(f.stop);
+  const r = check(c.name, entry, stop, f.risk), b = w.book, z = r.size;
   const reserved = b.planned.reduce((a, p) => a + p.qty * p.limit + rules.fees.per_order, 0), cashAfter = b.cash - reserved - z.cost - rules.fees.per_order;
   const list = (block: boolean) => r.checks.filter(k => k.blocking === block).map(k => `<div class="chk"><b class="${k.status}">${k.status}</b><div><p><b>${esc(k.title)}:</b> ${esc(k.result)}</p><p class="why">${esc(k.why)}</p></div></div>`).join('');
   return `<h2>${esc(c.name)}: ${r.blocked ? 'gesperrt' : 'keine Sperre, du entscheidest'}</h2>
-<div class="form"><label>Kandidat<select id="cand">${demo.CANDIDATES.map((x, i) => `<option value="${i}"${i === f.i ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label><label>Einstieg in €<input id="entry" inputmode="decimal" autocomplete="off" value="${esc(f.entry)}"></label><label>Stopp in €<input id="stop" inputmode="decimal" autocomplete="off" value="${esc(f.stop)}"></label><label>Risiko<select id="risk">${[0.005, 0.0075, 0.01, 0.0125, 0.015].map(x => `<option value="${x}"${x === f.risk ? ' selected' : ''}>${de(x * 100)} %</option>`).join('')}</select></label></div>
-<div class="split"><section><div id="chart" style="height:460px" role="img" aria-label="Kerzenchart mit Einstieg, Stopp und Hilfslinien"></div><p class="mut">Simulierter Verlauf</p>
+<div class="form"><label>Kandidat<select id="cand">${w.candidates.map(x => `<option${x.name === c.name ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label><label>Einstieg in €<input id="entry" inputmode="decimal" autocomplete="off" value="${esc(f.entry)}"></label><label>Stopp in €<input id="stop" inputmode="decimal" autocomplete="off" value="${esc(f.stop)}"></label><label>Risiko<select id="risk">${[0.005, 0.0075, 0.01, 0.0125, 0.015].map(x => `<option value="${x}"${x === f.risk ? ' selected' : ''}>${de(x * 100)} %</option>`).join('')}</select></label></div>
+${w.real ? `<p class="mut">Vorschlag: Einstieg zum letzten bekannten Kurs, Stopp am letzten Zwischentief. Trage vor der Entscheidung den aktuellen Kurs aus Trade Republic ein.${v.currency !== 'EUR' ? ` Der Chart läuft in ${esc(v.currency ?? '')}. Ändert sich der Wechselkurs, verschiebt sich dein Euro-Stopp gegenüber dem Chart.` : ''}</p>${v.tr_confirmed ? '' : `<div class="box" style="margin-bottom:20px"><b>Noch nicht zum Handel freigegeben</b><p>${v.isin ? `Suche in Trade Republic nach der ISIN ${esc(v.isin)}. Ist der Wert dort kaufbar, gib ihn hier frei.` : 'Die ISIN ist noch nicht belegt, deshalb ist keine Freigabe möglich.'}</p>${v.isin ? `<div class="acts"><button data-a="approve"${S.busy ? ' disabled' : ''}>Ist kaufbar, freigeben</button></div>` : ''}</div>`}` : ''}
+<div class="split"><section>${w.history[c.name].length ? '' : '<p>Noch keine Kursdaten.</p>'}<div id="chart" style="height:460px" role="img" aria-label="Kerzenchart mit Einstieg, Stopp und Hilfslinien"></div>${w.real ? '' : '<p class="mut">Simulierter Verlauf</p>'}
 <div class="lns" role="group" aria-label="Linien im Chart">${lineButtons(S.lines)}</div>
 <details><summary>Was bedeuten die Linien?</summary>${LINES.map(l => `<p class="mut"><b>${l[1]}:</b> ${l[3]}</p>`).join('')}<p class="mut">Fibonacci und Zonen dienen nur der Orientierung. Bei den Prüfungen zählen sie nicht mit.</p></details>
 <p class="mut">Chart: <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" style="color:inherit">TradingView Lightweight Charts</a></p>
@@ -123,43 +153,68 @@ ${v.tradingview_symbol ? `<a class="btn" style="text-decoration:none" target="_b
 ${!r.blocked && r.needsClusterAck ? `<label style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="ack"${S.ack ? ' checked' : ''} style="width:24px;min-height:24px;flex:none;margin:0">Ich gehe das Klumpenrisiko von ${pct(r.clusterShare)} bewusst ein</label>` : ''}
 <div class="acts"><button class="pri" data-a="plan"${r.blocked || (r.needsClusterAck && !S.ack) ? ' disabled' : ''}>Trade planen</button><button data-a="reject">Verwerfen</button></div>
 ${S.rejecting ? '<label>Grund<input id="why" autocomplete="off" placeholder="z. B. Markt zu schwach"></label><div class="acts"><button data-a="rejectok">Ablehnung speichern</button></div>' : ''}</div>
-${r.blocked ? '' : `<h3>Order für Trade Republic</h3>${S.showQty ? `<pre id="note">Kauf ${esc(c.name)}
+${r.blocked ? '' : `<h3>Order für Trade Republic</h3>${S.showQty ? `<pre id="note">Kauf ${esc(c.name)}${w.real && v.isin ? `\nISIN ${esc(v.isin)}` : ''}
 Limit-Order: ${z.qty} Stück zu ${eur(entry)}
 Danach Stop-Order: ${z.qty} Stück bei ${eur(stop)}${v.us ? '\nErst nach US-Börsenöffnung' : ''}</pre><div class="acts"><button data-a="copy">Notiz kopieren</button><button data-a="qty">Wieder verbergen</button></div>` : '<p class="mut">Die Stückzahl ist verborgen, weil sich daraus der Depotwert errechnen lässt.</p><button data-a="qty">Stückzahl zeigen</button>'}`}</section></div>`;
 }
 
-const VIEWS = { heute: 'Heute', watchlist: 'Watchlist', pruefen: 'Prüfen' } as const;
-const view = (): keyof typeof VIEWS => (location.hash === '#pruefen' ? 'pruefen' : location.hash === '#watchlist' ? 'watchlist' : 'heute');
-const paint = () => { const box = document.getElementById('chart'); if (box) drawChart(box, demo.HISTORY[demo.CANDIDATES[S.form.i].name], num(S.form.entry), num(S.form.stop), S.lines); };
+const VIEWS = { heute: 'Heute', watchlist: 'Watchlist', pruefen: 'Prüfen', buchungen: 'Buchungen' } as const;
+const view = (): keyof typeof VIEWS => { const h = location.hash.slice(1); return Object.keys(VIEWS).includes(h) ? h as keyof typeof VIEWS : 'heute'; };
+const paint = () => { const box = document.getElementById('chart'); if (!box) return; const n = candidate().name, f = w.rate(n); if (w.history[n].length) drawChart(box, w.history[n], num(S.form.entry) * f, num(S.form.stop) * f, S.lines); };
 function render() {
   const v = view();
   $('nav').innerHTML = Object.entries(VIEWS).map(([k, n]) => `<a href="#${k}"${k === v ? ' aria-current="page"' : ''}>${n}</a>`).join('');
   $('msg').textContent = S.msg;
-  $('mode').textContent = v === 'watchlist' ? (watchlistReady() ? 'Echte Kurse aus deinem privaten Speicher' : 'Nicht verbunden') : 'Demomodus mit fiktiven Werten und simulierten Kursen';
-  if (v === 'watchlist') { $('hero').innerHTML = ''; $('app').innerHTML = watchlist(rules); watchlistPaint(S.lines); return; }
-  if (v === 'heute') { const t = tasks(); hero(t); $('app').innerHTML = today(t); } else { $('hero').innerHTML = ''; $('app').innerHTML = examine(); paint(); }
+  const l = live();
+  $('mode').textContent = l.data ? 'Echte Daten' : l.connected ? 'Verbinde …' : v === 'watchlist' ? 'Nicht verbunden' : 'Demomodus mit fiktiven Werten und simulierten Kursen';
+  $('hero').innerHTML = '';
+  if (v === 'watchlist') { $('app').innerHTML = watchlist(rules); watchlistPaint(S.lines); return; }
+  // Nie Demodaten zeigen, wenn echte erwartet werden
+  if (l.connected && !l.data) {
+    load();
+    $('app').innerHTML = l.error ? `<h2>Deine Daten sind gerade nicht erreichbar</h2><p role="alert">${esc(l.error)}</p><a class="btn" style="text-decoration:none" href="#watchlist">Verbindung prüfen</a>` : '<h2>Deine Daten werden geladen …</h2>';
+    return;
+  }
+  try {
+    const real = w?.real; w = world();
+    if (real !== w.real || !S.form.name) choose('');
+    if (v === 'heute') { const t = tasks(); hero(t); $('app').innerHTML = today(t); } else if (v === 'pruefen') { $('app').innerHTML = examine(); paint(); } else $('app').innerHTML = bookings(w, rules, S.amounts, S.busy);
+  } catch (e) { $('hero').innerHTML = ''; $('app').innerHTML = `<h2>Anzeige nicht möglich</h2><p role="alert">${esc(e instanceof Error ? e.message : String(e))}</p>`; }
 }
 
 document.addEventListener('click', ev => {
   const b = (ev.target as Element).closest<HTMLElement>('[data-a]');
   if (!b) return;
-  if (b.dataset.a!.startsWith('w-')) { watchlistClick(b, () => { if (view() === 'watchlist') render(); }); return; }
-  const c = demo.CANDIDATES[S.form.i];
+  if (b.dataset.a!.startsWith('w-')) { watchlistClick(b, update); return; }
+  if (b.dataset.a === 'b-open') { S.amounts = true; render(); return; }
+  if (b.dataset.a!.startsWith('b-')) {
+    try { const x = booking(b.dataset.a!, b.dataset.id!, id => (document.getElementById(id) as HTMLInputElement).value, w); void commit(x.add, x.msg); }
+    catch (e) { $('msg').textContent = e instanceof Error ? e.message : String(e); }
+    return;
+  }
+  const c = w && candidate();
   switch (b.dataset.a) {
     case 'sim': S.sim.cluster = b.dataset.c!; if (!S.sim.drop) S.sim.drop = 15; $<HTMLInputElement>('sim').value = String(-S.sim.drop); simulate(); return;
     case 'line': { const k = b.dataset.k as LineKey; S.lines[k] = !S.lines[k]; b.setAttribute('aria-pressed', String(S.lines[k])); paint(); watchlistPaint(S.lines); return; }
     case 'copy': navigator.clipboard.writeText($('note').textContent!).then(() => { $('msg').textContent = 'Notiz kopiert.'; }, () => { $('msg').textContent = 'Kopieren nicht möglich. Bitte den Text markieren.'; }); return;
-    case 'open': choose(Number(b.dataset.i)); S.msg = ''; if (view() === 'pruefen') break; location.hash = 'pruefen'; return;
+    case 'open': choose(b.dataset.n!); S.msg = ''; if (view() === 'pruefen') break; location.hash = 'pruefen'; return;
     case 'qty': S.showQty = !S.showQty; break;
     case 'reject': S.rejecting = true; break;
-    case 'rejectok': { const why = $<HTMLInputElement>('why').value.trim(); if (!why) { $('msg').textContent = 'Bitte einen Grund angeben.'; return; } add({ type: 'reject', name: c.name, text: why }); S.rejecting = false; S.msg = 'Ablehnung gespeichert. Im Demomodus gilt das nur bis zum Neuladen.'; break; }
+    case 'rejectok': { const why = $<HTMLInputElement>('why').value.trim(); if (!why) { $('msg').textContent = 'Bitte einen Grund angeben.'; return; } void commit([{ type: 'reject', name: c.name, text: why }], 'Ablehnung gespeichert.', () => { S.rejecting = false; }); return; }
+    case 'approve': {
+      if (S.busy) return;
+      S.busy = true; $('msg').textContent = 'Wird gespeichert …';
+      approve(c.name).then(() => { S.msg = `${c.name} ist freigegeben.`; }, e => { S.msg = 'Nicht gespeichert. ' + (e instanceof Error ? e.message : String(e)); }).finally(() => { S.busy = false; render(); S.msg = ''; });
+      return;
+    }
     case 'plan': {
-      const entry = num(S.form.entry), stop = num(S.form.stop), r = check(S.form.i, entry, stop, S.form.risk);
+      const entry = num(S.form.entry), stop = num(S.form.stop), r = check(c.name, entry, stop, S.form.risk);
       if (r.blocked || (r.needsClusterAck && !S.ack)) return;
-      const cluster = demo.UNIVERSE.find(u => u.name === c.name)!.cluster;
-      if (r.needsClusterAck) add({ type: 'note', name: c.name, text: `Klumpenrisiko bewusst akzeptiert: ${cluster} ${pct(r.clusterShare)}` });
-      add({ type: 'plan', trade: crypto.randomUUID(), name: c.name, cluster, setup: c.setup, qty: r.size.qty, limit: entry, stop });
-      S.ack = false; S.msg = 'Trade geplant. Im Demomodus gilt das nur bis zum Neuladen.'; location.hash = 'heute'; return;
+      const cluster = w.values.find(u => u.name === c.name)!.cluster, list: Record<string, unknown>[] = [];
+      if (r.needsClusterAck) list.push({ type: 'note', name: c.name, text: `Klumpenrisiko bewusst akzeptiert: ${cluster} ${pct(r.clusterShare)}` });
+      list.push({ type: 'plan', trade: crypto.randomUUID(), name: c.name, cluster, setup: c.setup, qty: r.size.qty, limit: entry, stop });
+      void commit(list, 'Trade geplant. Die Order stellst du selbst bei Trade Republic ein.', () => { S.ack = S.showQty = false; });
+      return;
     }
     default: return;
   }
@@ -169,7 +224,7 @@ document.addEventListener('input', ev => {
   const t = ev.target as HTMLInputElement;
   if (t.id === 'sim') { S.sim.drop = -Number(t.value); simulate(); return; }
   if (t.id === 'ack') S.ack = t.checked;
-  else if (t.id === 'cand') choose(Number(t.value));
+  else if (t.id === 'cand') choose(t.value);
   else if (t.id === 'risk') { S.form.risk = Number(t.value); S.ack = false; }
   else if (t.id === 'entry' || t.id === 'stop') { S.form[t.id] = t.value; S.ack = false; }
   else return;
@@ -179,7 +234,8 @@ document.addEventListener('input', ev => {
   el?.focus();
   if (el && at !== null) el.setSelectionRange(at, at);
 });
-addEventListener('hashchange', () => { S.showQty = false; closeSettings(); render(); scrollTo(0, 0); S.msg = ''; });
-watchlistStart(() => { if (view() === 'watchlist') render(); });
-choose(0);
+addEventListener('hashchange', () => { S.showQty = S.amounts = false; closeSettings(); render(); scrollTo(0, 0); S.msg = ''; });
+/** Neue Kurse einblenden, aber niemandem mitten in der Eingabe das Formular wegnehmen. */
+function update() { if (view() === 'heute' || view() === 'watchlist' || !document.getElementById('app')!.querySelector('input')) render(); }
+watchlistStart(update);
 render();

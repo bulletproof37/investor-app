@@ -1,7 +1,7 @@
 import { trendGate } from './gate';
 import { correlation } from './indicators';
 import type { Book } from './ledger';
-import { clusters, marketValue, openRisk, type Prices } from './risk';
+import { assets, clusters, depotValue, openRisk, type Prices } from './risk';
 import { positionSize, type Size } from './sizing';
 import { daysBetween, usOpenInBerlin, weekdaysBetween } from './time';
 import type { Bar, Check, Rules, Setup, Status, Value } from './types';
@@ -10,6 +10,7 @@ export interface Input {
   name: string; value: Value | undefined; setup: Setup; bars: Bar[]; entry: number; stop: number; riskPct: number;
   /** null: kein Termin bekannt */ earnings: string | null; today: string;
   book: Book; prices: Prices; history: Record<string, Bar[]>; universe: Value[];
+  /** Bekannter Mangel der Kursdaten, z. B. fehlgeschlagener Abruf */ trouble?: string | null;
 }
 export interface Evaluation { checks: Check[]; blocked: boolean; size: Size; depot: number; totalRisk: number; clusterShare: number; needsClusterAck: boolean }
 
@@ -28,12 +29,12 @@ export function evaluate(i: Input, r: Rules): Evaluation {
     checks.push({ id, status, title, result, why: r.explain[id] ?? '', blocking });
 
   const planned = book.planned.reduce((a, p) => a + p.qty * p.limit + r.fees.per_order, 0);
-  const depot = book.cash + marketValue(book.positions, prices), risk = openRisk(book.positions, book.planned, r);
+  const depot = depotValue(book, prices), risk = openRisk(book.positions, book.planned, r);
   const size = positionSize({ depot, cash: book.cash - planned, openRisk: risk, entry: i.entry, stop: i.stop, riskPct: i.riskPct }, r);
 
   const last = i.bars[i.bars.length - 1], age = last ? weekdaysBetween(last.date, i.today) : Infinity;
   const broken = !last || badBars(i.bars), stale = age > r.data.max_stale_weekdays, future = !!last && last.date > i.today;
-  add('data', true, broken || stale || future ? 'FAIL' : 'OK', 'Aktuelle Kurse', !last ? 'Keine Kursdaten vorhanden.' : broken || future ? 'Die Kursdaten sind fehlerhaft.' : stale ? `Letzter Kurs ist ${age} Handelstage alt.` : `Stand ${last.date.split('-').reverse().join('.')}.`);
+  add('data', true, broken || stale || future || i.trouble ? 'FAIL' : 'OK', 'Aktuelle Kurse', !last ? 'Keine Kursdaten vorhanden.' : broken || future ? 'Die Kursdaten sind fehlerhaft.' : i.trouble ? i.trouble : stale ? `Letzter Kurs ist ${age} Handelstage alt.` : `Stand ${last.date.split('-').reverse().join('.')}.`);
 
   const uni = !v ? 'Steht nicht im Universum.' : !v.tr_confirmed ? 'Wird nur beobachtet, noch nicht freigegeben.' : v.leverage !== 1 ? 'Hebelprodukte sind nicht erlaubt.'
     : (v.type === 'etf') !== (i.setup === 'sector_etf') ? 'Setup passt nicht zum Wertpapiertyp.' : '';
@@ -47,19 +48,20 @@ export function evaluate(i: Input, r: Rules): Evaluation {
 
   const held = [...book.positions, ...book.planned].map(p => p.name);
   const twin = v?.group ? i.universe.find(u => u.group === v.group && u.name !== v.name && held.includes(u.name)) : undefined;
-  add('duplicate', true, held.includes(i.name) || twin ? 'FAIL' : 'OK', 'Nicht doppelt kaufen', held.includes(i.name) ? 'Die Position ist bereits offen oder geplant.' : twin ? `${twin.name} aus derselben ETF-Gruppe ist schon offen.` : 'Noch keine offene Position.');
+  const kept = book.holdings.some(h => h.name === i.name);
+  add('duplicate', true, held.includes(i.name) || twin || kept ? 'FAIL' : 'OK', 'Nicht doppelt kaufen', kept ? 'Liegt schon als langfristiger Bestand im Depot.' : held.includes(i.name) ? 'Die Position ist bereits offen oder geplant.' : twin ? `${twin.name} aus derselben ETF-Gruppe ist schon offen.` : 'Noch keine offene Position.');
 
   const totalRisk = risk + size.maxLoss;
   if (size.valid) add('total', true, size.qty ? 'OK' : 'FAIL', 'Gesamtrisiko', size.qty ? `Danach ${pct(totalRisk / depot, 2)} von höchstens ${pct(r.risk.total_max, 2)}.` : `Position für dieses Depot zu groß. Grenze: ${size.limit}.`);
 
-  const cl = v ? (clusters(book.positions, book.planned, prices)[v.cluster] ?? 0) + size.cost : 0, share = cl / depot;
+  const cl = v ? (clusters(assets(book), book.planned, prices)[v.cluster] ?? 0) + size.cost : 0, share = cl / depot;
   const lump = size.qty > 0 && share >= r.cluster.warn;
   if (size.qty) {
     const over = 2 * r.fees.per_order / size.cost > r.fees.warn_round_trip;
     add('fees', false, over ? 'WARN' : 'OK', 'Gebühren', `Kauf und Verkauf kosten ${over ? 'mehr als' : 'höchstens'} ${pct(r.fees.warn_round_trip, 0)} des Einsatzes.`);
     if (v) add('cluster', false, lump ? 'WARN' : 'OK', share >= r.cluster.high ? 'Hohes Klumpenrisiko' : 'Klumpenrisiko', `${v.cluster} danach ${pct(share)} des Depots. Minus ${pct(r.cluster.shock, 0)} darin kosten ${pct(share * r.cluster.shock)} des Depots.`);
   }
-  const twins = book.positions.map(p => ({ n: p.name, c: i.history[p.name] && !broken ? correlation(i.bars, i.history[p.name], r.cluster.correlation_days) : NaN })).filter(x => x.c >= r.cluster.correlation_warn);
+  const twins = assets(book).map(p => ({ n: p.name, c: i.history[p.name] && !broken ? correlation(i.bars, i.history[p.name], r.cluster.correlation_days) : NaN })).filter(x => x.c >= r.cluster.correlation_warn);
   add('correlation', false, twins.length ? 'WARN' : 'OK', 'Gleichlauf', twins.length ? `Läuft stark mit: ${twins.map(x => x.n).join(', ')}.` : 'Kein starker Gleichlauf mit offenen Positionen.');
   if (v?.type !== 'etf') {
     const d = i.earnings ? daysBetween(i.today, i.earnings) : null, near = d !== null && d >= 0 && d <= r.data.earnings_warn_days;

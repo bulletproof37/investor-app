@@ -31,6 +31,13 @@ export class Repo {
     throw fail(kind[r.status] ?? 'other', kind[r.status] ? '' : ` (${r.status})`);
   }
   async text(path: string, ref = 'main') { return (await this.call(path, ref, {}, 'application/vnd.github.raw+json')).text(); }
+  /** Inhalt und Version aus derselben Antwort, damit beim Speichern nichts überschrieben wird. null: Datei fehlt. */
+  async file(path: string, ref = 'main'): Promise<{ text: string; sha: string } | null> {
+    try {
+      const x = (await (await this.call(path, ref, {}, 'application/vnd.github+json')).json()) as { sha: string; content: string };
+      return { sha: x.sha, text: new TextDecoder().decode(Uint8Array.from(atob(x.content.replace(/\s/g, '')), c => c.charCodeAt(0))) };
+    } catch (e) { if (e instanceof GitHubError && e.kind === 'missing') return null; throw e; }
+  }
   async sha(path: string, ref = 'main'): Promise<string | null> {
     try { return ((await (await this.call(path, ref, {}, 'application/vnd.github+json')).json()) as { sha: string }).sha; }
     catch (e) { if (e instanceof GitHubError && e.kind === 'missing') return null; throw e; }

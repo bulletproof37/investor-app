@@ -35,6 +35,24 @@ export function parseBenchmarks(text: string): Record<string, string> {
   return x.benchmarks as Record<string, string>;
 }
 
+/** Setzt in universe.yaml genau einen Wert auf freigegeben. Kommentare und Reihenfolge bleiben erhalten. */
+export function confirmValue(text: string, name: string): string {
+  const v = parseUniverse(text).find(x => x.name === name);
+  if (!v) throw new Error(`${name} steht nicht in der Watchlist`);
+  const lines = text.split('\n'), hit = lines.flatMap((l, i) => (l.includes(`name: ${JSON.stringify(name)},`) ? [i] : []));
+  if (hit.length !== 1) throw new Error(`${name} ist in universe.yaml nicht eindeutig zu finden`);
+  lines[hit[0]] = lines[hit[0]].replace('tr_confirmed: false', 'tr_confirmed: true');
+  const out = lines.join('\n');
+  if (!parseUniverse(out).find(x => x.name === name)!.tr_confirmed) throw new Error('Freigabe konnte nicht eingetragen werden');
+  return out;
+}
+
+export function parseFx(text: string): Record<string, string> {
+  const x = load(text);
+  if (!isObj(x) || !isObj(x.fx)) throw new Error('universe.yaml: Abschnitt fx fehlt');
+  return x.fx as Record<string, string>;
+}
+
 export function parseUniverse(text: string): Value[] {
   const x = load(text);
   if (!isObj(x) || x.schema !== 1 || !Array.isArray(x.values)) throw new Error('universe.yaml: unbekanntes Format');
